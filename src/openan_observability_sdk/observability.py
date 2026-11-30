@@ -88,7 +88,13 @@ class Observability:
             attrs = {} if attributes is None else attributes
             a2a = self._catalog.a2a
             is_a2a = name in a2a.trace_names
-            is_stream_event = name in {a2a.stream_event, a2a.stream_error}
+            is_linked_span = name in {
+                a2a.stream_event,
+                a2a.stream_error,
+                a2a.subscribe_event,
+                a2a.subscribe_end,
+            }
+            uses_event_attributes = name in {a2a.stream_event, a2a.subscribe_event}
             if is_a2a:
                 if span_kind not in {OtelSpanKind.CLIENT, OtelSpanKind.SERVER}:
                     raise ValueError("A2A spans require CLIENT or SERVER kind")
@@ -97,13 +103,7 @@ class Observability:
                 if name in a2a.server_only_traces and span_kind != OtelSpanKind.SERVER:
                     raise ValueError("A2A trace is server-only")
                 extension = select_extension(attrs, self._catalog.spans, self._catalog)
-                if name == a2a.stream_negotiation:
-                    definition = SignalDefinition(
-                        extension=a2a.stream_negotiation_span.extension,
-                        allowed=a2a.span.allowed | a2a.stream_negotiation_span.allowed,
-                        required=a2a.stream_negotiation_span.required,
-                    )
-                elif extension is not None:
+                if extension is not None:
                     if name not in {a2a.message, a2a.stream}:
                         raise ValueError("A2A extension attributes are only supported on message traces")
                     definition = SignalDefinition(
@@ -112,7 +112,7 @@ class Observability:
                         required=extension.required,
                     )
                 else:
-                    definition = a2a.stream_event_span if name == a2a.stream_event else a2a.span
+                    definition = a2a.stream_event_span if uses_event_attributes else a2a.span
             else:
                 if span_kind != OtelSpanKind.INTERNAL:
                     raise ValueError("Workflow and agent spans require INTERNAL kind")
@@ -124,7 +124,7 @@ class Observability:
             if parent is not None and not isinstance(parent, ObservationSpan):
                 raise ValueError("parent must be an ObservationSpan")
 
-            if is_stream_event:
+            if is_linked_span:
                 linked_context = parent.span_context if parent is not None else get_current_span().get_span_context()
                 links = [Link(linked_context)] if linked_context is not None and linked_context.is_valid else []
                 span_context = Context()
@@ -143,14 +143,23 @@ class Observability:
             _DIAGNOSTICS.warning("Observation trace rejected")
             return ObservationSpan(None, current_context, None, self._catalog)
 
-    def metric(self, metric_id: str, value: int | float, attributes: Mapping[str, Any] | None = None) -> None:
-        """Record a metric sample; invalid names, values, or dimensions are discarded."""
+    def metric(
+        self,
+        metric_id: str,
+        value: int | float,
+        attributes: Mapping[str, Any] | None = None,
+        *,
+        span: ObservationSpan | None = None,
+    ) -> None:
+        """Record a metric sample, optionally associating it with an explicit span."""
 
         if not self._enabled.is_set():
             return
         try:
             if not isinstance(metric_id, str) or not metric_id:
                 raise ValueError("metric name is required")
+            if span is not None and not isinstance(span, ObservationSpan):
+                raise ValueError("span must be an ObservationSpan")
             definition = self._metric_definition(metric_id)
             if definition is None:
                 raise ValueError("unknown metric")
@@ -178,10 +187,17 @@ class Observability:
                 raise ValueError("required metric dimension is missing")
             if definition.a2a:
                 converted["gen_ai.system"] = "a2a"
+            metric_context = span.context if span is not None else None
             if definition.histogram:
-                self._histograms[definition.name].record(numeric_value, attributes=converted)
+                if span is None:
+                    self._histograms[definition.name].record(numeric_value, attributes=converted)
+                else:
+                    self._histograms[definition.name].record(numeric_value, attributes=converted, context=metric_context)
             else:
-                self._counters[definition.name].add(int(value), attributes=converted)
+                if span is None:
+                    self._counters[definition.name].add(int(value), attributes=converted)
+                else:
+                    self._counters[definition.name].add(int(value), attributes=converted, context=metric_context)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             _DIAGNOSTICS.warning("Observation metric rejected")
 
@@ -205,7 +221,7 @@ class Observability:
             if span is not None and context is not None:
                 raise ValueError("provide span or context, not both")
             normalized_severity = severity if isinstance(severity, LogSeverity) else LogSeverity(str(severity).upper())
-            if name == "gen_ai.agent.a2at.message":
+            if name == self._catalog.message_log:
                 definition = select_extension(attributes or {}, self._catalog.logs, self._catalog)
                 if definition is None:
                     raise ValueError("message logs require a supported extension")

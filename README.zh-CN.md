@@ -51,14 +51,15 @@ with ObservabilitySdk.start(config) as sdk:
     with observe.trace("SendMessage", SignalKind.CLIENT, task) as span:
         with span.make_current():
             observe.log(
-                "gen_ai.agent.a2at.message",
+                "message",
                 LogSeverity.INFO,
                 "诊断完成",
                 task,
                 span=span,
             )
-            observe.metric("task.duration", 42_000, {"task.type": "diagnosis"})
-            observe.metric("task.count", 1, {"task.type": "diagnosis"})
+            result = {"task.type": "diagnosis", "task.status": "completed"}
+            observe.metric("task.duration", 42_000, result, span=span)
+            observe.metric("task.count", 1, result, span=span)
             span.ok()
 
     if not sdk.flush(timeout=10):
@@ -80,15 +81,19 @@ with ObservabilitySdk.start() as sdk:
         "workflow.status": "running",
     }
 
-    with observe.trace("a2at.workflow", SignalKind.INTERNAL, workflow) as span:
+    with observe.trace("workflow", SignalKind.INTERNAL, workflow) as span:
         observe.metric("workflow.duration", 42.0, {
             "workflow.type": "fault-diagnosis",
             "workflow.status": "completed",
-        })
-        observe.log("gen_ai.agent.a2at.workflow", LogSeverity.INFO, "workflow completed", {
+        }, span=span)
+        observe.metric("workflow.count", 1, {
+            "workflow.type": "fault-diagnosis",
+            "workflow.status": "completed",
+        }, span=span)
+        observe.log("workflow", LogSeverity.INFO, "workflow completed", {
             **workflow,
             "workflow.status": "completed",
-        })
+        }, span=span)
         span.ok()
 
     agent = {
@@ -96,17 +101,26 @@ with ObservabilitySdk.start() as sdk:
         "substep.name": "retrieve-alarms",
         "substep.status": "active",
     }
-    with observe.trace("a2at.substep.retrieve-alarms", SignalKind.INTERNAL, agent) as span:
+    with observe.trace("substep.retrieve-alarms", SignalKind.INTERNAL, agent) as span:
         observe.metric("substep.duration", 50.0, {
             "gen_ai.agent.name": "diagnosis-agent",
-            "substep.name": "retrieve-alarms",
-        })
-        observe.metric("gen_ai.client.token.usage", 120, {
+            "substep.status": "success",
+        }, span=span)
+        observe.metric("gen_ai.client.inference.usage.input_tokens", 120, {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": "openai",
             "gen_ai.agent.name": "diagnosis-agent",
             "gen_ai.request.model": "model-1",
-            "gen_ai.token.type": "input",
-        })
-        observe.log("gen_ai.agent.a2at.substep", LogSeverity.INFO, "substep completed", agent, span=span)
+            "gen_ai.token.modality": "text",
+        }, span=span)
+        observe.metric("gen_ai.client.inference.usage.output_tokens", 80, {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": "openai",
+            "gen_ai.agent.name": "diagnosis-agent",
+            "gen_ai.request.model": "model-1",
+            "gen_ai.token.modality": "text",
+        }, span=span)
+        observe.log("substep", LogSeverity.INFO, "substep completed", agent, span=span)
         span.ok()
 ```
 

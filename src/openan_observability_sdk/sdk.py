@@ -27,7 +27,7 @@ from typing import Any
 from opentelemetry._logs.export import LogRecordExporter, LogRecordExportResult
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider as SdkMeterProvider
+from opentelemetry.sdk.metrics import MeterProvider as SdkMeterProvider, TraceBasedExemplarFilter
 from opentelemetry.sdk.metrics.export import (
     MetricExporter,
     MetricExportResult,
@@ -90,7 +90,11 @@ class ObservabilitySdk:
             export_interval_millis=_to_millis(config.metric_interval),
             export_timeout_millis=_to_millis(config.export_timeout),
         )
-        self._meter_provider: SdkMeterProvider = SdkMeterProvider(resource=resource, metric_readers=[metric_reader])
+        self._meter_provider: SdkMeterProvider = SdkMeterProvider(
+            resource=resource,
+            metric_readers=[metric_reader],
+            exemplar_filter=TraceBasedExemplarFilter(),
+        )
 
         self._logger_provider = LoggerProvider(resource=resource)
         self._logger_provider.add_log_record_processor(

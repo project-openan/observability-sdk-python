@@ -78,13 +78,13 @@ from openan_observability_sdk import ObservabilitySdk, SignalKind
 with ObservabilitySdk.start() as sdk:
     observe = sdk.observe()
     attrs = {"workflow.id": "wf-001", "workflow.type": "diagnosis", "workflow.status": "running"}
-    with observe.trace("a2at.workflow", SignalKind.INTERNAL, attrs) as span:
+    with observe.trace("workflow", SignalKind.INTERNAL, attrs) as span:
         span.ok()
 ```
 
-### `metric(id, value, attributes=None)`
+### `metric(id, value, attributes=None, *, span=None)`
 
-Records a metric sample. Values must be finite and non-negative. Counter values must be integers; histogram values may be integers or floats. The identifier may be the short YAML name or the OpenTelemetry metric name.
+Records a metric sample. Values must be finite and non-negative. Counter values must be integers; histogram values may be integers or floats. The identifier may be the short YAML name or the OpenTelemetry metric name. Pass `span` to associate its OpenTelemetry context with the measurement for trace-based exemplar sampling.
 
 ### `log(name, severity, body, attributes=None, *, span=None, context=None)`
 
@@ -94,7 +94,7 @@ Emits a structured log. A log can be associated with an `ObservationSpan` or an 
 
 Emits a general OpenTelemetry log without a configured signal schema. `timestamp` is an integer number of nanoseconds since the Unix epoch. Attributes may contain strings, booleans, finite numbers, or string arrays. String values and exception details are sanitized before export.
 
-A2A trace names use JSON-RPC method names such as `SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask`, `ListTasks`, and push-notification configuration methods. `GetExtendedAgentCard` and `SendPushNotification` are client-only; `SendStreamingMessage-negotiation` is server-only. Stream events may include task status and artifact attributes, and message spans may include transport, protocol version, model, and token usage.
+A2A trace names use JSON-RPC method names such as `SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, `GetTask`, `CancelTask`, `ListTasks`, and push-notification configuration methods. `GetExtendedAgentCard` and `SendPushNotification` are client-only. Stream and subscription `-event` spans accept task status and artifact attributes. Their `-event` and `-end` spans are independent spans linked to the parent or current span when available. Message logs use the name `message`.
 
 ## `ObservationSpan`
 
@@ -131,7 +131,7 @@ The complete names, attributes, types, and metric dimensions are defined in the 
 
 | Category | Traces | Metrics | Logs |
 |---|---|---|---|
-| A2A / A2A-T | `SendMessage`, `SendStreamingMessage`, stream events/errors/negotiations, `GetTask`, `CancelTask`, `ListTasks`, push-notification methods | A2A operation and stream metrics; eight A2A-T metrics | `gen_ai.agent.a2at.message` |
+| A2A / A2A-T | `SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, stream/subscription event and end spans, `GetTask`, `CancelTask`, `ListTasks`, push-notification methods | A2A operation and stream metrics; eight A2A-T metrics | `message` |
 | Workflow | Workflow and step spans | Workflow duration/count and step duration | Workflow and step events |
 | Agent | Agent substep spans | Substep duration and token usage | Agent lifecycle and substep events |
 

@@ -31,9 +31,14 @@ class Handler(BaseHTTPRequestHandler):
         with TraceContextPropagation.extract_to_current(self.headers):
             with observe.trace("SendMessage", SignalKind.SERVER, attributes(run_id)) as span:
                 self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                observe.metric("task.count", 1, {"task.type": "diagnosis"})
+                observe.metric(
+                    "task.count",
+                    1,
+                    {"task.type": "diagnosis", "task.status": "completed"},
+                    span=span,
+                )
                 observe.log(
-                    "gen_ai.agent.a2at.message",
+                    "message",
                     LogSeverity.INFO,
                     "Task-T request completed",
                     attributes(run_id),

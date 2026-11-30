@@ -78,13 +78,13 @@ from openan_observability_sdk import ObservabilitySdk, SignalKind
 with ObservabilitySdk.start() as sdk:
     observe = sdk.observe()
     attrs = {"workflow.id": "wf-001", "workflow.type": "diagnosis", "workflow.status": "running"}
-    with observe.trace("a2at.workflow", SignalKind.INTERNAL, attrs) as span:
+    with observe.trace("workflow", SignalKind.INTERNAL, attrs) as span:
         span.ok()
 ```
 
-### `metric(id, value, attributes=None)`
+### `metric(id, value, attributes=None, *, span=None)`
 
-记录 Metric 样本。值必须是有限且非负的数值；Counter 值必须是整数，Histogram 可使用整数或浮点数。Metric 标识可使用 YAML 短名称或 OpenTelemetry 名称。
+记录 Metric 样本。值必须是有限且非负的数值；Counter 值必须是整数，Histogram 可使用整数或浮点数。Metric 标识可使用 YAML 短名称或 OpenTelemetry 名称。传入 `span` 后，会将其 OpenTelemetry 上下文关联到测量值，用于基于 Trace 的 exemplar 采样。
 
 ### `log(name, severity, body, attributes=None, *, span=None, context=None)`
 
@@ -94,7 +94,7 @@ with ObservabilitySdk.start() as sdk:
 
 记录不使用预定义信号 Schema 的通用 OpenTelemetry Log。`timestamp` 是从 Unix epoch 起算的纳秒整数。属性支持字符串、布尔值、有限数值和字符串数组；导出前会清理字符串和异常信息。
 
-A2A Trace 名称使用 JSON-RPC 方法名，例如 `SendMessage`、`SendStreamingMessage`、`GetTask`、`CancelTask`、`ListTasks` 和推送通知配置方法。`GetExtendedAgentCard` 与 `SendPushNotification` 仅支持 Client；`SendStreamingMessage-negotiation` 仅支持 Server。流事件可记录任务状态和 Artifact 属性，消息 Span 可记录传输方式、协议版本、模型及 Token 用量。
+A2A Trace 名称使用 JSON-RPC 方法名，例如 `SendMessage`、`SendStreamingMessage`、`SubscribeToTask`、`GetTask`、`CancelTask`、`ListTasks` 和推送通知配置方法。`GetExtendedAgentCard` 与 `SendPushNotification` 仅支持 Client。流和订阅的 `-event` Span 可记录任务状态及 Artifact 属性；对应的 `-event` 与 `-end` Span 独立创建，并在 parent 或当前 Span 可用时建立链接。消息 Log 使用名称 `message`。
 
 ## `ObservationSpan`
 
@@ -131,7 +131,7 @@ with TraceContextPropagation.extract_to_current(headers):
 
 | 类别 | Traces | Metrics | Logs |
 |---|---|---|---|
-| A2A / A2A-T | `SendMessage`、`SendStreamingMessage`、流事件/错误/协商、`GetTask`、`CancelTask`、`ListTasks`、推送通知方法 | A2A 操作与流式指标；八项 A2A-T 指标 | `gen_ai.agent.a2at.message` |
+| A2A / A2A-T | `SendMessage`、`SendStreamingMessage`、`SubscribeToTask`、流/订阅事件与结束 Span、`GetTask`、`CancelTask`、`ListTasks`、推送通知方法 | A2A 操作与流式指标；八项 A2A-T 指标 | `message` |
 | Workflow | Workflow 和 Step Span | Workflow 时长/计数和 Step 时长 | Workflow 和 Step 事件 |
 | Agent | Agent Substep Span | Substep 时长和 Token 用量 | Agent 生命周期和 Substep 事件 |
 
