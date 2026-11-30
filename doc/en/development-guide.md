@@ -54,6 +54,8 @@ Call `set_enabled(False)` to stop creating new SDK signals at runtime. Spans cre
 
 A2A request spans use `CLIENT` or `SERVER`. A2A-T message spans and message logs require `extension.name`, which selects the extension attributes:
 
+A2A trace names follow JSON-RPC method names, including `SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, and `GetTask`. `GetExtendedAgentCard` and `SendPushNotification` are client-only. `SendStreamingMessage-event`, `SendStreamingMessage-end`, `SubscribeToTask-event`, and `SubscribeToTask-end` are independent spans linked to the supplied parent or current span. Message logs use the configured name `message`.
+
 | `extension.name` | Example attributes |
 |---|---|
 | `task-t` | `task.type`, `task.object` |
@@ -61,15 +63,15 @@ A2A request spans use `CLIENT` or `SERVER`. A2A-T message spans and message logs
 | `notification-t` | `notification.topic`, `push.notification.url` |
 | `authorization-t` | `authorization.stage`, `authorization.policy.operation.type` |
 
-Task-T spans, message logs, `task.duration`, and `task.count` require a non-blank `task.type`.
+Task-T spans, message logs, `task.duration`, and `task.count` require a non-blank `task.type`. Task metrics also accept the optional `task.status` result dimension.
 
 ### 4.2 Workflow
 
-Workflow spans use `a2at.workflow`; step spans use the names declared by `workflow.yaml`. Required attributes and metric dimensions are defined in that YAML file.
+Workflow spans and logs use the name `workflow`; step spans use the `step.` prefix. Step metric dimensions require `workflow.step.status` and `gen_ai.agent.name`.
 
 ### 4.3 Agent
 
-Agent substep spans use names declared by `agent.yaml`. The `agent.skills` attribute is a list of non-blank strings. Token usage metrics require the agent name, model, and token type dimensions.
+Agent lifecycle logs use `agent`; substep spans and logs use the `substep.` prefix and the name `substep`, respectively. Substep metrics require `substep.status` and `gen_ai.agent.name`. Input and output token metrics are separate counters; both require `gen_ai.operation.name`, `gen_ai.provider.name`, and `gen_ai.token.modality`. The agent name and model are optional dimensions.
 
 ## 5. Trace context, errors, and runtime updates
 

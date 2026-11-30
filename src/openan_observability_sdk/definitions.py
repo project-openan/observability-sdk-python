@@ -1,3 +1,20 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+#    Licensed under the Apache License, Version 2.0 (the License); you may
+#    not use this file except in compliance with the License. You may obtain
+#    a copy of the License at
+#
+#         http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an AS IS BASIS, WITHOUT
+#    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+#    License for the specific language governing permissions and limitations
+#    under the License.
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -57,8 +74,11 @@ class A2aProtocolDefinition:
     stream: str
     stream_event: str
     stream_error: str
+    subscribe_event: str
+    subscribe_end: str
     trace_names: frozenset[str]
     client_only_traces: frozenset[str]
+    server_only_traces: frozenset[str]
     span: SignalDefinition
     stream_event_span: SignalDefinition
 
@@ -72,6 +92,7 @@ class SignalCatalog:
     traces: Mapping[str, NamedSignalDefinition]
     named_logs: Mapping[str, NamedSignalDefinition]
     versions: Mapping[str, str]
+    message_log: str
     a2a: A2aProtocolDefinition
 
     def named_trace(self, name: str) -> SignalDefinition | None:
@@ -90,6 +111,7 @@ def load_catalog() -> SignalCatalog:
     named_logs: dict[str, NamedSignalDefinition] = {}
     versions: dict[str, str] = {}
     a2a: A2aProtocolDefinition | None = None
+    message_log: str | None = None
 
     for filename in ("a2at.yaml", "agent.yaml", "workflow.yaml"):
         resource = files("openan_observability_sdk").joinpath("config", filename)
@@ -108,7 +130,7 @@ def load_catalog() -> SignalCatalog:
         for key, raw in _mapping(root.get("attributes", {}), f"{filename}.attributes").items():
             item = _mapping(raw, f"{filename}.attributes.{key}")
             value_type = _string(item.get("type"), f"{filename}.attributes.{key}.type").lower()
-            if value_type not in {"string", "integer", "string_array"}:
+            if value_type not in {"string", "integer", "boolean", "string_array"}:
                 raise RuntimeError(f"Unsupported attribute type at {filename}.attributes.{key}.type")
             values = frozenset(_strings(item.get("values", []), f"{filename}.attributes.{key}.values"))
             if values and key != "extension.name":
@@ -167,42 +189,74 @@ def load_catalog() -> SignalCatalog:
                 item.get("log_attributes"), f"{filename}.extensions.{extension}.log_attributes", extension
             )
 
-        _load_named_signals(root.get("traces", {}), f"{filename}.traces", traces)
-        _load_named_signals(root.get("logs", {}), f"{filename}.logs", named_logs)
-
-        if "a2a" in root:
+        trace_path = f"{filename}.traces"
+        trace_section = _mapping(root.get("traces", {}), trace_path)
+        if "a2a" in trace_section:
             if a2a is not None:
                 raise RuntimeError("Duplicate A2A protocol configuration")
-            protocol = _mapping(root["a2a"], f"{filename}.a2a")
-            special = _mapping(protocol.get("special_traces"), f"{filename}.a2a.special_traces")
-            message = _string(special.get("message"), f"{filename}.a2a.special_traces.message")
-            stream = _string(special.get("stream"), f"{filename}.a2a.special_traces.stream")
-            stream_event = _string(special.get("stream_event"), f"{filename}.a2a.special_traces.stream_event")
-            stream_error = _string(special.get("stream_error"), f"{filename}.a2a.special_traces.stream_error")
-            trace_names = frozenset(_strings(protocol.get("trace_names"), f"{filename}.a2a.trace_names"))
+            if len(trace_section) != 1:
+                raise RuntimeError(f"A2A protocol must be the only trace entry at {trace_path}")
+            protocol_path = f"{trace_path}.a2a"
+            protocol = _mapping(trace_section["a2a"], protocol_path)
+            special_path = f"{protocol_path}.special_traces"
+            special = _mapping(protocol.get("special_traces"), special_path)
+            message = _string(special.get("message"), f"{special_path}.message")
+            stream = _string(special.get("stream"), f"{special_path}.stream")
+            stream_event = _string(special.get("stream_event"), f"{special_path}.stream_event")
+            stream_error = _string(special.get("stream_error"), f"{special_path}.stream_error")
+            subscribe_event = _string(special.get("subscribe_event"), f"{special_path}.subscribe_event")
+            subscribe_end = _string(special.get("subscribe_end"), f"{special_path}.subscribe_end")
+            trace_names = frozenset(_strings(protocol.get("trace_names"), f"{protocol_path}.trace_names"))
             client_only = frozenset(
-                _strings(protocol.get("client_only_traces"), f"{filename}.a2a.client_only_traces")
+                _strings(protocol.get("client_only_traces"), f"{protocol_path}.client_only_traces")
             )
-            if not {message, stream, stream_event, stream_error}.issubset(trace_names) or not client_only.issubset(
-                trace_names
+            server_only = frozenset(
+                _strings(protocol.get("server_only_traces", []), f"{protocol_path}.server_only_traces")
+            )
+            if (
+                not {message, stream, stream_event, stream_error, subscribe_event, subscribe_end}.issubset(trace_names)
+                or not client_only.issubset(trace_names)
+                or not server_only.issubset(trace_names)
+                or client_only.intersection(server_only)
             ):
-                raise RuntimeError(f"A2A special traces must be listed at {filename}.a2a")
+                raise RuntimeError(f"A2A special traces must be listed at {protocol_path}")
             a2a = A2aProtocolDefinition(
-                attribute_prefix=_string(protocol.get("attribute_prefix"), f"{filename}.a2a.attribute_prefix"),
+                attribute_prefix=_string(protocol.get("attribute_prefix"), f"{protocol_path}.attribute_prefix"),
                 message=message,
                 stream=stream,
                 stream_event=stream_event,
                 stream_error=stream_error,
+                subscribe_event=subscribe_event,
+                subscribe_end=subscribe_end,
                 trace_names=trace_names,
                 client_only_traces=client_only,
-                span=_signal(protocol.get("span_attributes"), f"{filename}.a2a.span_attributes"),
+                server_only_traces=server_only,
+                span=_signal(protocol.get("span_attributes"), f"{protocol_path}.span_attributes"),
                 stream_event_span=_signal(
-                    protocol.get("stream_event_attributes"), f"{filename}.a2a.stream_event_attributes"
+                    protocol.get("stream_event_attributes"), f"{protocol_path}.stream_event_attributes"
                 ),
             )
+        else:
+            _load_named_signals(trace_section, trace_path, traces)
+
+        log_path = f"{filename}.logs"
+        log_section = _mapping(root.get("logs", {}), log_path)
+        for key, raw in log_section.items():
+            item_path = f"{log_path}.{key}"
+            item = _mapping(raw, item_path)
+            if "attributes" in item:
+                _load_named_signals({key: raw}, log_path, named_logs)
+            else:
+                if key != "message":
+                    raise RuntimeError(f"A named log requires attributes at {item_path}")
+                if message_log is not None:
+                    raise RuntimeError("Duplicate message log configuration")
+                message_log = _string(item.get("name"), f"{item_path}.name")
 
     if a2a is None:
         raise RuntimeError("Missing A2A protocol configuration")
+    if message_log is None:
+        raise RuntimeError("Missing message log configuration")
     return SignalCatalog(
         attributes=MappingProxyType(attributes),
         metrics=MappingProxyType(metrics),
@@ -211,6 +265,7 @@ def load_catalog() -> SignalCatalog:
         traces=MappingProxyType(traces),
         named_logs=MappingProxyType(named_logs),
         versions=MappingProxyType(versions),
+        message_log=message_log,
         a2a=a2a,
     )
 

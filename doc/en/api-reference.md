@@ -70,7 +70,7 @@ Invalid signals are dropped and produce a diagnostic warning without business at
 
 ### `trace(name, kind, attributes=None, parent=None)`
 
-Starts and returns an `ObservationSpan`. Workflow and agent spans use `SignalKind.INTERNAL`; A2A spans use `CLIENT` or `SERVER`. The optional parent sets the span parent. The A2A stream-event span uses the supplied parent, or the current span, as a Span Link.
+Starts and returns an `ObservationSpan`. Workflow and agent spans use `SignalKind.INTERNAL`; A2A spans use `CLIENT` or `SERVER`. The optional parent sets the span parent. A2A stream-event and stream-error spans use the supplied parent, or the current span, as a Span Link.
 
 ```python
 from openan_observability_sdk import ObservabilitySdk, SignalKind
@@ -78,17 +78,23 @@ from openan_observability_sdk import ObservabilitySdk, SignalKind
 with ObservabilitySdk.start() as sdk:
     observe = sdk.observe()
     attrs = {"workflow.id": "wf-001", "workflow.type": "diagnosis", "workflow.status": "running"}
-    with observe.trace("a2at.workflow", SignalKind.INTERNAL, attrs) as span:
+    with observe.trace("workflow", SignalKind.INTERNAL, attrs) as span:
         span.ok()
 ```
 
-### `metric(id, value, attributes=None)`
+### `metric(id, value, attributes=None, *, span=None)`
 
-Records a metric sample. Values must be finite and non-negative. Counter values must be integers; histogram values may be integers or floats. The identifier may be the short YAML name or the OpenTelemetry metric name.
+Records a metric sample. Values must be finite and non-negative. Counter values must be integers; histogram values may be integers or floats. The identifier may be the short YAML name or the OpenTelemetry metric name. Pass `span` to associate its OpenTelemetry context with the measurement for trace-based exemplar sampling.
 
 ### `log(name, severity, body, attributes=None, *, span=None, context=None)`
 
 Emits a structured log. A log can be associated with an `ObservationSpan` or an OpenTelemetry `Context`; when neither is supplied, the current context is used. Severity values are `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`.
+
+### `log_record(severity, body, attributes=None, *, event_name=None, timestamp=None, exception=None, context=None)`
+
+Emits a general OpenTelemetry log without a configured signal schema. `timestamp` is an integer number of nanoseconds since the Unix epoch. Attributes may contain strings, booleans, finite numbers, or string arrays. String values and exception details are sanitized before export.
+
+A2A trace names use JSON-RPC method names such as `SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, `GetTask`, `CancelTask`, `ListTasks`, and push-notification configuration methods. `GetExtendedAgentCard` and `SendPushNotification` are client-only. Stream and subscription `-event` spans accept task status and artifact attributes. Their `-event` and `-end` spans are independent spans linked to the parent or current span when available. Message logs use the name `message`.
 
 ## `ObservationSpan`
 
@@ -110,12 +116,12 @@ Use `inject(carrier)` and `extract_to_current(carrier)` to carry W3C Trace Conte
 
 ```python
 headers: dict[str, str] = {}
-with observe.trace("message/send", SignalKind.CLIENT, {"operation.name": "message/send"}) as client:
+with observe.trace("SendMessage", SignalKind.CLIENT, {"operation.name": "SendMessage"}) as client:
     with client.make_current():
         TraceContextPropagation.inject(headers)
 
 with TraceContextPropagation.extract_to_current(headers):
-    with observe.trace("message/send", SignalKind.SERVER, {"operation.name": "message/send"}) as server:
+    with observe.trace("SendMessage", SignalKind.SERVER, {"operation.name": "SendMessage"}) as server:
         server.ok()
 ```
 
@@ -125,7 +131,7 @@ The complete names, attributes, types, and metric dimensions are defined in the 
 
 | Category | Traces | Metrics | Logs |
 |---|---|---|---|
-| A2A / A2A-T | `message/send`, `message/stream`, stream events/errors, `tasks/*` | A2A operation and stream metrics; eight A2A-T metrics | `gen_ai.agent.a2at.message` |
+| A2A / A2A-T | `SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, stream/subscription event and end spans, `GetTask`, `CancelTask`, `ListTasks`, push-notification methods | A2A operation and stream metrics; eight A2A-T metrics | `message` |
 | Workflow | Workflow and step spans | Workflow duration/count and step duration | Workflow and step events |
 | Agent | Agent substep spans | Substep duration and token usage | Agent lifecycle and substep events |
 
