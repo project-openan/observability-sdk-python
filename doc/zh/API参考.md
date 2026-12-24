@@ -2,7 +2,7 @@
 
 [English](../en/api-reference.md) · [文档索引](README.md) · [配置指南](配置指南.md) · [信号目录](信号目录.md) · [OTel 映射说明](OTel映射说明.md) · [运维排障](运维排障.md) · [长周期任务与 Webhook](长周期任务与Webhook.md) · [A2A 集成指南](A2A集成指南.md) · [开发指南](开发指南.md)
 
-本文介绍当前开发版本的公开 API，与 Java 核心 SDK v1.0.0 对齐。需要 Python 3.10 或更高版本。本包只覆盖 Java 核心模块，不移植 Java 专用适配器。所有时长指标单位为秒。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。[Java 到 Python API 映射](#java-到-python-api-映射)总结了常见习惯用法差异，但不是完整的 API 等价表。
+本文介绍当前开发版本的公开 API，与 Java 核心 SDK v1.0.0 对齐。需要 Python 3.10 或更高版本。本包覆盖 Java 核心模块；Java Log4j2 Appender 由标准库 `OpenanLoggingHandler` 替代，不移植 Java 专用 A2A 适配模块（`observability-sdk-a2a-java`）。所有时长指标单位为秒。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。[Java 到 Python API 映射](#java-到-python-api-映射)总结了常见习惯用法差异，但不是完整的 API 等价表。
 
 ## 包与入口
 
@@ -109,6 +109,17 @@ with ObservabilitySdk.start() as sdk:
 
 记录不使用预定义信号 Schema 的通用 OpenTelemetry Log。`timestamp` 接受带时区的 `datetime`（无时区按 UTC 处理）或从 Unix epoch 起算的非负纳秒整数；未提供时使用当前时间。属性支持字符串、布尔值、signed 64-bit 整数、有限浮点数和字符串数组；`None` 键/值、空白键、非有限数和不受支持的类型会被拒绝。`redact_sensitive_data=True` 时，匹配敏感键模式的键整值屏蔽，字符串和异常消息会被清理。异常只添加 `exception.type`（`module.qualname`）和 `exception.message`，不导出堆栈。`capture_a2a_payloads` 不影响通用日志或异常消息。
 
+## `OpenanLoggingHandler`（标准库 logging）
+
+`OpenanLoggingHandler(observe, *, event_name, marker=None, general=False, attributes=None)` 是 `logging.Handler`，通过传入的 `Observability` 门面导出 Python 日志记录；它对应 Java Log4j2 Appender，不新增运行时依赖。`observe` 必须是 `Observability`；`event_name` 必须为非空白字符串；`marker` 为 `None` 或非空白字符串；`attributes` 为 `None` 或映射。构造时非法参数抛出 `TypeError` 或 `ValueError`。`emit` 期间的导出失败交由 `Handler.handleError` 处理（遵循 `logging.raiseExceptions`），不会向日志调用抛出异常。模块导出常量 `OPENAN_MARKER_ATTRIBUTE`（值为 `"openan_marker"`）作为 marker 的 `extra` 键。可运行示例见 [`examples/logging_handler.py`](../../examples/logging_handler.py)，演示结构化与通用模式以及通过 `traceId`/`spanId` 关联 trace。
+
+- **marker opt-in：** 设置 `marker` 时，仅当记录的 `extra` 中 `openan_marker` 等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。`marker=None` 时导出到达 handler 的每条记录。marker 字段永不作为属性导出。
+- **属性：** 先复制静态 `attributes` 映射；`LogRecord` 的非标准字段（`record.__dict__` 中非标准 `LogRecord` 属性、也非 Formatter 添加的 `message`/`asctime` 的条目）覆盖同名键。支持带点名称。标准字段（`msg`、`args`、`levelname`、`name`、`pathname`、`lineno`、`exc_info`、`exc_text`、`stack_info`、`created`、`message`、`asctime` 以及其他标准 `LogRecord` 属性）和 `openan_marker` 永不导出。属性值必须被 SDK 接受（字符串、布尔值、signed 64-bit 整数、有限浮点数或字符串数组）；SDK 拒绝的记录会被 handler 吞掉而不抛异常。
+- **模式：** `general=False`（默认）调用 `observe.log(event_name, severity, message, attributes, context=...)`。事件必须是结构化 Log 名称，属性必须满足其随包发布的定义（`message` 需要 `extension.name` 和 `task.type`；导出的消息属性使用 `gen_ai.agent.a2at.*` 前缀）。时间戳由 SDK 指定，且不导出异常。`general=True` 调用 `observe.log_record(severity, message, attributes, event_name=event_name, timestamp=datetime.fromtimestamp(record.created, timezone.utc), exception=..., context=...)`；仅当 `record.exc_info[1]` 是有效异常时才传入，因此记录携带 `exception.type`/`exception.message`，不包含堆栈。
+- **级别：** `levelno >= logging.CRITICAL` → `FATAL`，`>= logging.ERROR` → `ERROR`，`>= logging.WARNING` → `WARN`，`>= logging.INFO` → `INFO`，`>= logging.DEBUG` → `DEBUG`，否则 `TRACE`。自定义级别遵循相同阈值；也可用 handler 自身的级别在导出前过滤。`record.getMessage()` 会解析 `%` 参数。
+- **Trace 上下文：** 属性中的 `traceId`/`spanId` 会被移除。若二者均为非零 W3C hex 字符串（32 位与 16 位），会在 root 上下文之上构造 remote sampled 父 `SpanContext`。通用模式在当前 Span 有效时使用当前上下文，否则回退到 remote 上下文（或当前上下文）；结构化模式在 remote 上下文有效时优先使用它，否则使用当前上下文。
+- **生命周期与安全：** `close()` 只关闭 handler，不会 flush 或关闭 SDK；`close()` 之后的 `emit` 为 no-op。重入导出（handler 正在导出时又产生日志）会被抑制。SDK 关闭后记录会被丢弃且不抛异常。应用退出时请先从 logger 摘除并关闭 handler，再调用 `sdk.flush()`/`sdk.close()`，避免 SDK 关闭过程中的日志再被捕获。
+
 ### `enrich_a2a_span(span, name, attributes)` 与 `borrow_a2a_span(span, name, attributes)`
 
 `enrich_a2a_span` 为已有录制中的 OpenTelemetry Span 补充属性；仅当 SDK 启用、Span 正在录制且名称是已配置 A2A 名称时返回 `True`。不创建或结束 Span，不要求必填属性，使用与 `trace()` 相同的扩展规则，并按策略移除 payload。`borrow_a2a_span` 返回 `ObservationSpan`（`owned=False`），其 `context` 将底层 Span 叠加到当前上下文；关闭/结束句柄不会结束底层 Span。无效输入分别返回 `False`/`None`。
@@ -163,7 +174,7 @@ with TraceContextPropagation.extract_to_current(headers):
 
 ## Java 到 Python API 映射
 
-Python API 在可行范围内镜像 Java 核心 SDK v1.0.0 的行为，但不是逐行移植。下表将常见 Java 习惯用法映射到 Python。Java 专用适配模块（`observability-sdk-a2a-java`、`observability-sdk-log4j2`）和 Java `Executor` 接口不在移植范围内。
+Python API 在可行范围内镜像 Java 核心 SDK v1.0.0 的行为，但不是逐行移植。下表将常见 Java 习惯用法映射到 Python。Java 专用 A2A 适配模块（`observability-sdk-a2a-java`）和 Java `Executor` 接口不在移植范围内；Java Log4j2 Appender 对应 `OpenanLoggingHandler`。
 
 | Java 习惯用法 | Python 对应写法 | 说明 |
 |---|---|---|
@@ -182,6 +193,7 @@ Python API 在可行范围内镜像 Java 核心 SDK v1.0.0 的行为，但不是
 | `isEnabled()` / `setEnabled(boolean)` | `enabled` 属性、`is_enabled()`、`set_enabled(bool)` | `close()` 不会清除启用开关 |
 | `runtimeStatus()`、`signalDefinitionVersions()`、`diagnosticSummary()`、`exportFailureCounts()` | `runtime_status()`、`signal_definition_versions()`、`diagnostic_summary()`、`export_failure_counts()` | snake_case 方法返回不可变快照 |
 | `span.error()` / `span.error(Throwable)` | `span.error()` / `span.error(exception)` | `error(exception)` 添加不带堆栈的 `exception` 事件；`error(None)` 会报错 |
+| Log4j2 Appender（`OpenanObservabilityLog4j2Appender`） | `OpenanLoggingHandler` | 标准库 `logging.Handler`；`marker` opt-in，`general=True` 携带时间戳与异常，`traceId`/`spanId` extra 构造 remote 父上下文 |
 | `TaskTraceContext.capture(Context)`、`fromHeaders(Map)`、`headers()`、`restore()` | `capture(context=None)`、`from_headers(mapping)`、`headers` 属性、`restore()` | 只保留 W3C `traceparent`/`tracestate`；认证、任务匹配、持久化、过期和幂等由宿主负责 |
 
 ## 信号名称速查

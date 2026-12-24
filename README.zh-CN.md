@@ -19,7 +19,7 @@
 | Workflow | Workflow 和 Step Span | Workflow 与 Step 的时长/计数 | `workflow` 和 `step` 事件 |
 | Agent | Agent Substep Span | Substep 时长/计数与 Token 使用量 | `agent.lcm` 和 `substep` 事件 |
 
-信号定义随包发布在 [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/) 中。当前 A2A-T、Agent、Workflow 定义版本均为 `1.0.0`，与 Java 核心 SDK v1.0.0 对齐。本包移植 Java 核心行为及对应的公开能力，不包含 Java 专用适配模块（`observability-sdk-a2a-java`、`observability-sdk-log4j2`）。所有时长指标的单位均为**秒**（YAML 中为 `s`）。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。
+信号定义随包发布在 [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/) 中。当前 A2A-T、Agent、Workflow 定义版本均为 `1.0.0`，与 Java 核心 SDK v1.0.0 对齐。本包移植 Java 核心行为及对应的公开能力；Java Log4j2 Appender 由标准库 [`OpenanLoggingHandler`](#标准库-logging-handler) 替代，不包含 Java 专用 A2A 适配模块（`observability-sdk-a2a-java`）。所有时长指标的单位均为**秒**（YAML 中为 `s`）。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。
 
 全部文档见[文档索引](doc/zh/README.md)：[API 参考](doc/zh/API参考.md)、[配置指南](doc/zh/配置指南.md)、[信号目录](doc/zh/信号目录.md)、[OTel 映射说明](doc/zh/OTel映射说明.md)、[运维排障](doc/zh/运维排障.md)、[长周期任务与 Webhook](doc/zh/长周期任务与Webhook.md)、[A2A 集成指南](doc/zh/A2A集成指南.md)和[开发指南](doc/zh/开发指南.md)。
 
@@ -137,7 +137,7 @@ with ObservabilitySdk.start() as sdk:
 
 ## 可选 A2A 适配包
 
-仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。本分支仅包含文档，不含适配包源码或测试。
+仓库内的可选包 `openan-observability-sdk-a2a` 基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：它在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装，并在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册。完整配置、Scope 行为、属性映射与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。适配包源码与测试位于仓库的 `a2a/` 目录。
 
 ## Trace Context 传播
 
@@ -165,6 +165,47 @@ with ObservabilitySdk.start() as sdk:
 ```
 
 `TaskTraceContext.from_headers(mapping)` 只接受 `traceparent`/`tracestate`，忽略其他字段，校验 SpanContext；无有效上下文时返回 `None`。`saved.headers` 为只读映射。
+
+## 标准库 logging handler
+
+`OpenanLoggingHandler` 是标准 `logging.Handler`，通过 SDK 导出 Python 日志记录；它不新增运行时依赖，语义对应 Java Log4j2 Appender。可将其挂在专用 logger 上；若希望所有日志都参与筛选，也可挂在 root logger 上。设置 `marker` 时，只有显式 opt-in 的记录会被导出：
+
+```python
+import logging
+
+from openan_observability_sdk import (
+    OPENAN_MARKER_ATTRIBUTE,
+    ObservabilitySdk,
+    OpenanLoggingHandler,
+)
+
+with ObservabilitySdk.start() as sdk:
+    handler = OpenanLoggingHandler(
+        sdk.observe(), event_name="app.audit", marker="audit", general=True
+    )
+    logger = logging.getLogger("diagnosis-agent")
+    logger.addHandler(handler)
+    try:
+        logger.info(
+            "task accepted: %s",
+            "t-1",
+            extra={OPENAN_MARKER_ATTRIBUTE: "audit", "task.object": "t-1"},
+        )
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+        sdk.flush()
+```
+
+可运行示例见 [`examples/logging_handler.py`](examples/logging_handler.py)，演示结构化与通用模式、marker 过滤，以及通过 `traceId`/`spanId` 关联 trace。
+
+- `event_name` 必填。`general=False`（默认）通过 `observe.log(event_name, ...)` 导出结构化 Log，属性必须满足该事件随包发布的定义（例如 `message` 需要 `extension.name` 与 `task.type`，消息属性会以 `gen_ai.agent.a2at.*` 名称导出）。`general=True` 通过 `observe.log_record(...)` 导出通用 Log，携带 `event_name`、以记录创建时间作为时间戳，并以 `exc_info[1]` 作为异常（因此只导出 `exception.type`/`exception.message`，不导出堆栈）。
+- `marker=None` 时导出到达 handler 的每条记录，此时挂载 handler 本身即 opt-in。设置 marker 字符串后，仅当 `extra={"openan_marker": ...}`（`OPENAN_MARKER_ATTRIBUTE`）等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。marker 本身不会进入 Log 属性。
+- LogRecord 的自定义字段（`record.__dict__` 中非标准字段，包括 `task.object` 这类带点名称）作为属性；静态 `attributes` 先合并，记录字段覆盖同名键。标准字段（`msg`、`args`、`levelname`、`name`、`pathname`、`lineno`、`exc_info`、`exc_text`、`stack_info`、`created`、`message`、`asctime` 以及其他标准 `LogRecord` 属性）和 `openan_marker` 永不导出。
+- 严重级别按 `levelno` 阈值映射：`>= CRITICAL` → `FATAL`，`>= ERROR` → `ERROR`，`>= WARNING` → `WARN`，`>= INFO` → `INFO`，`>= DEBUG` → `DEBUG`，更低 → `TRACE`。自定义级别遵循相同阈值；也可用 handler 自身的级别在导出前过滤记录。
+- 属性中的 `traceId`/`spanId` 会被移除。若二者均为非零 W3C hex（32 位与 16 位），会构造 remote sampled 父上下文。通用模式在当前 Span 有效时使用当前上下文，否则回退到该 remote 上下文；结构化模式优先使用 remote 上下文，与 Java Appender 一致。
+- 导出失败交由 `Handler.handleError` 处理并遵循 `logging.raiseExceptions`，不会向业务日志调用抛出异常。SDK 关闭后记录会被丢弃且不抛异常。
+- `handler.close()` 只关闭 handler，不会 flush 或关闭 SDK。应用退出时请先从 logger 摘除并关闭 handler，再调用 `sdk.flush()`/`sdk.close()`，避免 SDK 关闭过程中的日志再被捕获。
 
 ## OTLP 配置
 

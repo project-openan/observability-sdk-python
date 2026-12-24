@@ -18,6 +18,10 @@
 from openan_observability_sdk.a2a_stream_cancellation import A2AStreamCancellation
 from openan_observability_sdk.config import BatchConfig, SdkConfig
 from openan_observability_sdk.enums import LogSeverity, SignalKind
+from openan_observability_sdk.logging_handler import (
+    OPENAN_MARKER_ATTRIBUTE,
+    OpenanLoggingHandler,
+)
 from openan_observability_sdk.observability import Observability
 from openan_observability_sdk.propagation import TraceContextPropagation
 from openan_observability_sdk.sdk import ObservabilitySdk
@@ -29,7 +33,9 @@ __all__ = [
     "A2AStreamCancellation",
     "BatchConfig",
     "LogSeverity",
+    "OPENAN_MARKER_ATTRIBUTE",
     "ObservationSpan",
+    "OpenanLoggingHandler",
     "Observability",
     "ObservabilitySdk",
     "SdkConfig",
