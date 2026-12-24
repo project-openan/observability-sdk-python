@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            a2a/pyproject.toml
+      - name: Install core and adapter packages
+        run: python -m pip install -e . -e ./a2a
+      - name: Run core tests
+        run: python -m unittest discover -s tests -v
+      - name: Run A2A adapter tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/a2a/src
+        run: python -m unittest discover -s a2a/tests -v
+
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install ruff
+        run: python -m pip install ruff==0.17.8
+      - name: Lint sources, tests, and examples
+        run: ruff check src tests a2a/src a2a/tests examples scripts
+
+  repository-checks:
+    name: Docs and signal definitions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Check Markdown links
+        run: python scripts/check_doc_links.py
+      - name: Clone Java signal catalog reference
+        run: git clone --depth 1 --branch main https://github.com/project-openan/observability-sdk-java.git "$RUNNER_TEMP/java-reference"
+      - name: Check bundled signal definitions against Java
+        run: python scripts/check_signal_drift.py "$RUNNER_TEMP/java-reference"
