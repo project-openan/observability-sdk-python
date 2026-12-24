@@ -1,0 +1,46 @@
+# Example OpenTelemetry Collector configuration for OTLP over server TLS or mTLS.
+# Requires the core Collector image (for example otel/opentelemetry-collector:0.139.0).
+#
+# The certificates referenced below are placeholders. Generate your own CA and
+# server/client certificates, then mount them read-only into the container:
+#
+#   docker run --rm -p 4317:4317 -p 4318:4318 \
+#     -v "$PWD/collector-tls.yaml:/etc/otelcol/config.yaml:ro" \
+#     -v "$PWD/certs:/etc/otelcol/certs:ro" \
+#     otel/opentelemetry-collector:0.139.0 --config=/etc/otelcol/config.yaml
+#
+# The debug exporter only prints received telemetry; replace it with your real
+# exporters in production.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        tls:
+          cert_file: /etc/otelcol/certs/server-cert.pem
+          key_file: /etc/otelcol/certs/server-key.pem
+          # Uncomment to require client certificates (mTLS):
+          # client_ca_file: /etc/otelcol/certs/ca-cert.pem
+      http:
+        endpoint: 0.0.0.0:4318
+        tls:
+          cert_file: /etc/otelcol/certs/server-cert.pem
+          key_file: /etc/otelcol/certs/server-key.pem
+          # Uncomment to require client certificates (mTLS):
+          # client_ca_file: /etc/otelcol/certs/ca-cert.pem
+
+exporters:
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      exporters: [debug]

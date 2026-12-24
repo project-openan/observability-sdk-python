@@ -116,7 +116,7 @@ The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The 
 
 ## 7. Tests and verification
 
-The complete code branch's self-contained unittest suite contains 99 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. From the repository root:
+The self-contained unittest suite uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -124,7 +124,7 @@ The complete code branch's self-contained unittest suite contains 99 tests and u
 git diff --check
 ```
 
-The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
+The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, the `set_enabled` runtime gate, and the offline integration-smoke support logic (including the authentication gateway and hanging-server helper). The offline tests do not establish end-to-end delivery to a real Collector or backend. The optional [integration smoke tests](integration-smoke.md) run the real SDK against a Dockerized Collector (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC, plus authenticated HTTP through a local TLS gateway with a Bearer token and a custom header), exercise negative TLS/mTLS and flush-deadline behavior, and run a real `a2a-sdk` HTTP client/server; see [operations](operations.md) for the production verification boundary.
 
 ## 8. Commits and pull requests
 

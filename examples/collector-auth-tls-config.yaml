@@ -1,0 +1,61 @@
+# Example OpenTelemetry Collector (contrib) configuration for authenticated OTLP
+# over TLS, using the bearertokenauth extension.
+#
+# This requires the contrib distribution (for example
+# otel/opentelemetry-collector-contrib:0.139.0); the core image used by
+# scripts/integration_smoke.py does not ship bearertokenauth. The smoke test
+# instead puts a local TLS gateway in front of the core Collector and verifies
+# both `Authorization: Bearer` and a custom `x-openan-api-key` header there.
+#
+# bearertokenauth validates only the Authorization header. If you need a
+# non-Authorization credential such as `x-openan-api-key`, terminate
+# authentication in a gateway/ingress in front of the Collector, or use an
+# authenticator extension that supports that header. Always use HTTPS so
+# credentials are not sent in plaintext.
+#
+# Export the token before starting the Collector:
+#   $env:OPENAN_COLLECTOR_BEARER_TOKEN = "replace-with-a-secret"
+#   docker run --rm -p 4317:4317 -p 4318:4318 \
+#     -e OPENAN_COLLECTOR_BEARER_TOKEN \
+#     -v "$PWD/collector-auth-tls-config.yaml:/etc/otelcol/config.yaml:ro" \
+#     -v "$PWD/certs:/etc/otelcol/certs:ro" \
+#     otel/opentelemetry-collector-contrib:0.139.0 --config=/etc/otelcol/config.yaml
+extensions:
+  bearertokenauth:
+    scheme: Bearer
+    token: ${env:OPENAN_COLLECTOR_BEARER_TOKEN}
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        auth:
+          authenticator: bearertokenauth
+        tls:
+          cert_file: /etc/otelcol/certs/server-cert.pem
+          key_file: /etc/otelcol/certs/server-key.pem
+      http:
+        endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: bearertokenauth
+        tls:
+          cert_file: /etc/otelcol/certs/server-cert.pem
+          key_file: /etc/otelcol/certs/server-key.pem
+
+exporters:
+  debug:
+    verbosity: basic
+
+service:
+  extensions: [bearertokenauth]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      exporters: [debug]

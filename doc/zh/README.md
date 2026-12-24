@@ -12,5 +12,6 @@ Python 包移植 Java 核心 SDK 的行为和对应公开能力，不包含 Java
 6. [长周期任务与 Webhook](长周期任务与Webhook.md)：`TaskTraceContext`、载体保存、回调恢复与宿主职责。
 7. [运维排障](运维排障.md)：flush/close/update 行为、失败计数、超时、证书、Collector 检查与实例标识。
 8. [A2A 集成指南](A2A集成指南.md)：基于官方实验性 A2A OpenTelemetry 插件的可选适配包；安装、注册、记录的遥测数据、属性映射、回调、禁用行为与限制。
+9. [集成冒烟测试](集成冒烟测试.md)：面向 Docker 化 Collector（明文/TLS/mTLS，OTLP HTTP/protobuf 与 gRPC，经本地 TLS 网关的 Bearer token 与自定义 Header 认证，TLS/mTLS 负向检查，以及 flush 截止时间检查）与真实 A2A HTTP 服务端/客户端的可选端到端检查。
 
 项目概览与快速开始见 [README](../../README.zh-CN.md)。

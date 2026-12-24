@@ -139,7 +139,7 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 ## Optional A2A adapter
 
-The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests are not present on this documentation-only branch.
+The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests live under `a2a/` in this repository.
 
 ## Trace context propagation
 
@@ -213,7 +213,15 @@ Run the self-contained test suite and lint check (no Collector or network access
 git diff --check
 ```
 
-The complete code branch's self-contained unittest suite contains 99 tests. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. The suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate.
+The self-contained unittest suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, the `set_enabled` runtime gate, and the offline integration-smoke support logic (including the authentication gateway and hanging-server helper).
+
+The optional real integration smoke checks run the SDK against a Dockerized OpenTelemetry Collector and a real `a2a-sdk` HTTP server and client; they are not part of the offline suite. With Docker, OpenSSL, and the optional A2A dependencies available:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\integration_smoke.py all
+```
+
+See the [integration smoke guide](doc/en/integration-smoke.md) for the Collector matrix (plaintext, server TLS, and mTLS over OTLP HTTP/protobuf and gRPC), the authenticated HTTP mode through a local TLS gateway (Bearer token plus a custom `x-openan-api-key` header, with rejected-credential checks), negative TLS/mTLS checks, the flush-deadline check, the A2A streaming check, options, and cleanup behavior. `examples/collector_tls.py` and the example Collector YAML files show how to configure TLS, mTLS, and headers for a real deployment.
 
 Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The Python package ports only the Java core module; Java-specific adapters are out of scope.
 
