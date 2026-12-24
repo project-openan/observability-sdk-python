@@ -79,4 +79,4 @@ TraceContextPropagation.wrap(parent, handle)()
 
 ## Verification boundary
 
-The Python tests use in-memory or fake exporters and threads to check capture, header filtering, validation, and restoration across threads. They do not validate a real database, webhook authentication, task replay, expiration, or idempotency. For a real host, test multiple tasks in one trace, concurrent duplicate callbacks, wrong identity, expiry, and process restart, then inspect parentage at the Collector.
+The Python tests use in-memory exporters and threads to check capture, header filtering, validation, and restoration across threads, and one test restores captured headers in a fresh Python child process. They do not validate a real database, webhook authentication, task replay, expiration, or idempotency. For a real host, test multiple tasks in one trace, concurrent duplicate callbacks, wrong identity, expiry, and process restart, then inspect parentage at the Collector. See [integration coverage](integration-coverage.md) for the full test boundary.

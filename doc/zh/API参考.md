@@ -2,7 +2,7 @@
 
 [English](../en/api-reference.md) · [文档索引](README.md) · [配置指南](配置指南.md) · [信号目录](信号目录.md) · [OTel 映射说明](OTel映射说明.md) · [运维排障](运维排障.md) · [长周期任务与 Webhook](长周期任务与Webhook.md) · [A2A 集成指南](A2A集成指南.md) · [开发指南](开发指南.md)
 
-本文介绍当前开发版本的公开 API，与 Java 核心 SDK v1.0.0 对齐。需要 Python 3.10 或更高版本。本包只覆盖 Java 核心模块，不移植 Java 专用适配器。所有时长指标单位为秒。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）。[Java 到 Python API 映射](#java-到-python-api-映射)总结了常见习惯用法差异，但不是完整的 API 等价表。
+本文介绍当前开发版本的公开 API，与 Java 核心 SDK v1.0.0 对齐。需要 Python 3.10 或更高版本。核心包覆盖 Java 核心模块，不移植 Java 专用适配器；可选的 `openan-observability-sdk-a2a` 包位于 `a2a/`，见 [A2A 适配包](#a2a-适配包可选)。所有时长指标单位为秒。核心 Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`（不设置 Scope 版本）；可选适配器保留官方插件对主 Span 的 Scope，其丰富数据使用 `a2at.observability`。[Java 到 Python API 映射](#java-到-python-api-映射)总结了常见习惯用法差异，但不是完整的 API 等价表。
 
 ## 包与入口
 

@@ -39,7 +39,7 @@ $env:PYTHONPATH = 'a2a/src'
 PYTHONPATH=a2a/src python your_app.py
 ```
 
-The adapter is not yet published as a separate package on PyPI, so `pip install openan-observability-sdk-a2a` is not a supported installation path for this version. The `a2a/` sources and tests live on the adapter code branch; this documentation-only branch does not contain them.
+The adapter is not yet published as a separate package on PyPI, so `pip install openan-observability-sdk-a2a` is not a supported installation path for this version. The `a2a/` sources and tests live in the repository's `a2a/` directory.
 
 ## Register the composed plugin
 
@@ -282,11 +282,11 @@ There is no Python equivalent of the Java Log4j2 log bridge in this adapter; it 
 - The official plugin is experimental. Upgrade `a2a-sdk` only within the pinned range and re-verify integration behavior; future releases may change the plugin API or its attributes.
 - Enrichment identifies the official main span through the public `a2a.method.name` attribute and the recording span's kind. If the official plugin renames or stops writing that attribute, enrichment silently no-ops; the protocol call still succeeds through the official plugin.
 - Only calls that pass through the official plugin's hook path are enriched. Custom handlers or transports that bypass the officially registered plugin are not automatically observed, and the adapter does not patch arbitrary A2A code.
-- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions. The core package version is aligned to 1.0.0 on this branch, but this documentation-only branch does not include the adapter sources or tests.
+- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions. The core package version is aligned to 1.0.0 on this branch.
 - Do not register a second official `OpenTelemetryPlugin` or enable legacy A2A tracing alongside the composed manager. The official plugin disables legacy tracing when it is constructed.
 - The mapping intentionally omits message text, artifact content, push-notification URLs and tokens, and authentication headers. Application callbacks receive raw protocol request and response payloads and are responsible for handling them appropriately.
 
-The adapter code branch contains 52 tests under `a2a/tests`; its core suite contains 99 tests. The adapter tests use the installed `a2a-sdk` 1.4.1 plugins and proto types with in-memory OpenTelemetry exporters. Those suites are not present on this documentation-only branch, so they were not run here. After merging with the code branch, run them with:
+The repository's core suite contains 143 tests, and `a2a/tests` contains 52 adapter tests at this branch. The adapter tests run in-process with the installed `a2a-sdk` 1.4.1 plugins and proto types, in-memory OpenTelemetry exporters, and a fake client transport; they do not start a network server or call an external A2A peer. With the adapter, its test dependencies, and the core SDK installed, run them with:
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'
@@ -296,3 +296,5 @@ $env:PYTHONPATH = 'a2a/src'
 ```bash
 PYTHONPATH=a2a/src .venv/bin/python -m unittest discover -s a2a/tests
 ```
+
+See [integration coverage](integration-coverage.md) for what these tests validate and what remains unverified.

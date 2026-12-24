@@ -12,5 +12,7 @@ Python 包移植 Java 核心 SDK 的行为和对应公开能力，不包含 Java
 6. [长周期任务与 Webhook](长周期任务与Webhook.md)：`TaskTraceContext`、载体保存、回调恢复与宿主职责。
 7. [运维排障](运维排障.md)：flush/close/update 行为、失败计数、超时、证书、Collector 检查与实例标识。
 8. [A2A 集成指南](A2A集成指南.md)：基于官方实验性 A2A OpenTelemetry 插件的可选适配包；安装、注册、记录的遥测数据、属性映射、回调、禁用行为与限制。
+9. [业务指标视图](业务指标视图.md)：如何用已记录的 workflow、step、A2A、token 与错误信号回答业务问题；指标名称、维度、公式、查询与 exemplar。
+10. [集成覆盖](集成覆盖.md)：核心与适配器测试借助内存 exporter、被 mock 的 exporter、回环 HTTP 服务器和子进程验证了什么，以及哪些仍未验证。
 
 项目概览与快速开始见 [README](../../README.zh-CN.md)。

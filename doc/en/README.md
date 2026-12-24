@@ -12,5 +12,7 @@ The Python package ports the Java core SDK behavior and public equivalents; Java
 6. [Durable tasks and webhooks](durable-task-context.md): `TaskTraceContext`, carrier storage, callback restoration, and host responsibilities.
 7. [Operations and troubleshooting](operations.md): flush/close/update behavior, failure counts, timeouts, certificates, Collector checks, and instance identity.
 8. [A2A integration](a2a-integration.md): optional adapter built on the official experimental A2A OpenTelemetry plugin; installation, registration, recorded telemetry, attribute mapping, callbacks, disabling, and limitations.
+9. [Business metrics view](business-metrics-view.md): how recorded workflow, step, A2A, token, and error signals answer business questions; metric names, dimensions, formulas, queries, and exemplars.
+10. [Integration coverage](integration-coverage.md): what the core and adapter tests verify with in-memory exporters, mocked exporters, a loopback HTTP server, and a child process, and what remains unverified.
 
 For the project overview and quick start, see the [README](../../README.md).

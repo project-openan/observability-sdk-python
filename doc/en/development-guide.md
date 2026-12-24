@@ -32,11 +32,12 @@ The package uses OpenTelemetry Python for signal APIs and OTLP exporters. It sup
 | `src/openan_observability_sdk/propagation.py`, `task_trace_context.py` | W3C trace propagation helpers (including callback/executor wrapping) and the durable task carrier |
 | `src/openan_observability_sdk/a2a_stream_cancellation.py` | `A2AStreamCancellation` span processor |
 | `src/openan_observability_sdk/config/` | Packaged A2A-T, workflow, and agent definitions |
-| `tests/` | Self-contained unittest suite using in-memory/fake exporters |
-| `examples/` | Runnable workflow/agent and HTTP propagation examples |
+| `tests/` | Self-contained unittest suite using in-memory exporters, mocked exporter wiring, and a loopback OTLP/HTTP server |
+| `a2a/` | Optional adapter built on the official experimental A2A plugin, with its own tests |
+| `examples/` | Runnable workflow/agent and HTTP propagation examples, plus a minimal local Collector configuration |
 | `doc/` | English and Chinese API, development, configuration, signal catalog, OTel mapping, operations, and durable-task documentation |
 
-The supported public API is exported from `openan_observability_sdk`. Names beginning with an underscore are implementation details. This package ports the Java core SDK module; the Java-only adapter modules (`observability-sdk-a2a-java`, `observability-sdk-log4j2`) are intentionally not ported. Python has no Java `Executor` interface: use `concurrent.futures.Executor` with `TraceContextPropagation.wrap_executor()`. The package does not provide durable task storage.
+The supported public API is exported from `openan_observability_sdk`. Names beginning with an underscore are implementation details. This package ports the Java core SDK module; the Java-only adapter modules (`observability-sdk-a2a-java`, `observability-sdk-log4j2`) are intentionally not ported. Python has no Java `Executor` interface: use `concurrent.futures.Executor` with `TraceContextPropagation.wrap_executor()`. The optional `a2a/` package is a separate adapter built on the official A2A OpenTelemetry plugin. The package does not provide durable task storage.
 
 ## 3. Initialize and close the SDK
 
@@ -116,15 +117,24 @@ The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The 
 
 ## 7. Tests and verification
 
-The complete code branch's self-contained unittest suite contains 99 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. From the repository root:
+The core suite is self-contained: it needs no Collector, external network access, or long waits. From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m ruff check src tests examples
+.\.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples
 git diff --check
 ```
 
-The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
+The core suite contains 143 tests at this branch. Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server on `127.0.0.1`, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity, and loader schema negatives; signal names, traces, extension rules, metrics and dimensions, logs and redaction; config resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts, and TLS argument wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and the cross-process task-context restore); stream cancellation; and the `set_enabled` runtime gate.
+
+With the adapter, its test dependencies, and the core SDK installed, also run the adapter suite (52 tests at this branch):
+
+```powershell
+$env:PYTHONPATH = "$PWD\a2a\src"
+.\.venv\Scripts\python.exe -m unittest discover -s a2a\tests -v
+```
+
+The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See [integration coverage](integration-coverage.md) for the exact boundary and [operations](operations.md) for deployment verification.
 
 ## 8. Commits and pull requests
 

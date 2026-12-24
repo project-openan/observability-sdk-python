@@ -17,6 +17,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import threading
 import unittest
 from concurrent.futures import Executor, ThreadPoolExecutor
@@ -32,6 +36,52 @@ from opentelemetry.trace import get_current_span
 from openan_observability_sdk import TaskTraceContext, TraceContextPropagation
 
 TRACEPARENT = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+
+_CROSS_PROCESS_CHILD = """
+import json
+import os
+import sys
+
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import get_current_span
+
+from openan_observability_sdk import TaskTraceContext
+
+payload = json.load(sys.stdin)
+saved = TaskTraceContext.from_headers(payload["headers"])
+assert saved is not None
+restored = saved.restore()
+remote = get_current_span(restored).get_span_context()
+
+exporter = InMemorySpanExporter()
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(exporter))
+tracer = provider.get_tracer("cross-process-test")
+with tracer.start_as_current_span("child", context=restored) as child:
+    child_context = child.get_span_context()
+provider.shutdown()
+
+spans = list(exporter.get_finished_spans())
+assert len(spans) == 1
+exported = spans[0]
+print(
+    json.dumps(
+        {
+            "pid": os.getpid(),
+            "remote_is_remote": remote.is_remote,
+            "remote_trace_id": f"{remote.trace_id:032x}",
+            "remote_span_id": f"{remote.span_id:016x}",
+            "child_trace_id": f"{exported.context.trace_id:032x}",
+            "child_span_id": f"{exported.context.span_id:016x}",
+            "child_parent_span_id": f"{exported.parent.span_id:016x}",
+            "current_is_child": exported.context.span_id == child_context.span_id,
+            "valid_after_exit": get_current_span().get_span_context().is_valid,
+        }
+    )
+)
+"""
 
 
 class _TraceRecorder:
@@ -397,6 +447,36 @@ class TraceContextPropagationTest(unittest.TestCase):
 
 
 class TaskTraceContextTest(unittest.TestCase):
+    def test_capture_headers_restore_in_fresh_child_process_creates_child_span(self):
+        with _TraceRecorder() as telemetry:
+            with telemetry.tracer.start_as_current_span("parent", end_on_exit=False) as parent:
+                saved = TaskTraceContext.capture()
+            self.assertIsNotNone(saved)
+            parent_context = parent.get_span_context()
+            payload = json.dumps({"headers": dict(saved.headers)})
+            parent.end()
+
+        completed = subprocess.run(
+            [sys.executable, "-c", _CROSS_PROCESS_CHILD],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            check=False,
+        )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        result = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertNotEqual(os.getpid(), result["pid"])
+        self.assertTrue(result["remote_is_remote"])
+        self.assertEqual(f"{parent_context.trace_id:032x}", result["remote_trace_id"])
+        self.assertEqual(f"{parent_context.span_id:016x}", result["remote_span_id"])
+        self.assertEqual(result["remote_trace_id"], result["child_trace_id"])
+        self.assertEqual(result["remote_span_id"], result["child_parent_span_id"])
+        self.assertNotEqual(result["remote_span_id"], result["child_span_id"])
+        self.assertTrue(result["current_is_child"])
+        self.assertFalse(result["valid_after_exit"])
+
     def test_capture_headers_are_minimal_frozen_and_restore_remote(self):
         with _TraceRecorder() as telemetry:
             self.assertIsNone(TaskTraceContext.capture())

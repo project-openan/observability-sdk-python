@@ -28,13 +28,17 @@ from openan_observability_sdk import ObservabilitySdk, SdkConfig
 
 class _CollectingHandler(BaseHTTPRequestHandler):
     requests: list[tuple[str, str, dict[str, str], int]] = []
+    responses: list[tuple[str, int]] = []
+    status = 200
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
         headers = {key.lower(): value for key, value in self.headers.items()}
         type(self).requests.append((self.command, self.path, headers, len(body)))
-        self.send_response(200)
+        status = type(self).status
+        type(self).responses.append((self.path, status))
+        self.send_response(status)
         self.send_header("Content-Type", "application/x-protobuf")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -46,6 +50,8 @@ class _CollectingHandler(BaseHTTPRequestHandler):
 class OtlpHttpRequestTest(unittest.TestCase):
     def setUp(self) -> None:
         _CollectingHandler.requests = []
+        _CollectingHandler.responses = []
+        _CollectingHandler.status = 200
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _CollectingHandler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -96,6 +102,64 @@ class OtlpHttpRequestTest(unittest.TestCase):
                 self.assertEqual("custom-value", headers.get("x-test-header"))
                 self.assertEqual("application/x-protobuf", headers.get("content-type"))
                 self.assertGreater(length, 0)
+
+    def test_collector_failure_is_counted_and_later_success_recovers(self) -> None:
+        sdk = ObservabilitySdk.start(
+            SdkConfig(
+                protocol="http/protobuf",
+                endpoint=self.endpoint,
+                service_name="http-recovery-test",
+                metric_interval=3600.0,
+            )
+        )
+        try:
+            def record(suffix: str) -> None:
+                tracer = sdk.get_tracer_provider().get_tracer("http-test")
+                logger = sdk.get_logger_provider().get_logger("http-test")
+                meter = sdk.get_meter_provider().get_meter("http-test")
+                with tracer.start_as_current_span(f"raw-span-{suffix}"):
+                    logger.emit(
+                        body=f"recorded-{suffix}",
+                        severity_number=SeverityNumber.INFO,
+                        severity_text="INFO",
+                    )
+                    meter.create_counter("raw.counter").add(1)
+
+            _CollectingHandler.status = 500
+            record("failed")
+            self.assertFalse(sdk.flush(10))
+            counts_after_failure = dict(sdk.export_failure_counts())
+            self.assertEqual(
+                {"trace": 1, "metric": 1, "log": 1}, counts_after_failure
+            )
+            self.assertEqual(
+                {
+                    ("/v1/traces", 500),
+                    ("/v1/metrics", 500),
+                    ("/v1/logs", 500),
+                },
+                set(_CollectingHandler.responses),
+            )
+            self.assertEqual(3, len(_CollectingHandler.responses))
+
+            _CollectingHandler.responses = []
+            _CollectingHandler.status = 200
+            record("recovered")
+            self.assertTrue(sdk.flush(10))
+            self.assertEqual(
+                {
+                    ("/v1/traces", 200),
+                    ("/v1/metrics", 200),
+                    ("/v1/logs", 200),
+                },
+                set(_CollectingHandler.responses),
+            )
+            # Failure counters are cumulative; a later successful flush does not
+            # clear the earlier failed batches.
+            self.assertEqual(counts_after_failure, dict(sdk.export_failure_counts()))
+            self.assertTrue(sdk.flush(10))
+        finally:
+            sdk.close()
 
 
 if __name__ == "__main__":

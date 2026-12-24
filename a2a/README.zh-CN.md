@@ -134,4 +134,4 @@ POSIX shell：
 PYTHONPATH=a2a/src .venv/bin/python -m unittest discover -s a2a/tests
 ```
 
-测试使用真实安装的 `a2a-sdk` 插件与 proto 类型，以及内存 OpenTelemetry exporter。
+本分支的 52 个测试在进程内使用真实安装的 `a2a-sdk` 插件与 proto 类型、内存 OpenTelemetry exporter 以及假客户端传输。测试不启动网络服务器，也不调用外部 A2A 对端。完整测试边界见[集成覆盖](../doc/zh/集成覆盖.md)。

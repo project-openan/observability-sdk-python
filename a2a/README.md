@@ -153,5 +153,8 @@ On POSIX shells:
 PYTHONPATH=a2a/src .venv/bin/python -m unittest discover -s a2a/tests
 ```
 
-The tests use the real installed `a2a-sdk` plugins and proto types with
-in-memory OpenTelemetry exporters.
+The 52 tests at this branch run in-process with the real installed `a2a-sdk`
+plugins and proto types, in-memory OpenTelemetry exporters, and a fake client
+transport. They do not start a network server or call an external A2A peer.
+See the [integration coverage](../doc/en/integration-coverage.md) page for the
+full test boundary.

@@ -2,7 +2,7 @@
 
 [简体中文](../zh/API参考.md) · [Documentation index](README.md) · [Configuration](configuration.md) · [Signal catalog](signal-catalog.md) · [OTel mapping](otel-mapping.md) · [Operations](operations.md) · [Durable tasks](durable-task-context.md) · [A2A integration](a2a-integration.md) · [Development guide](development-guide.md)
 
-This reference describes the public API in the current development build, aligned with the Java core SDK v1.0.0. Python 3.10 or later is required. The package covers the Java core module only; Java-specific adapter modules are not ported. All duration metrics use seconds. The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version). The [Java to Python API mapping](#java-to-python-api-mapping) summarizes common idiom differences; it is not a complete API equivalence.
+This reference describes the public API in the current development build, aligned with the Java core SDK v1.0.0. Python 3.10 or later is required. The core package covers the Java core module; Java-specific adapter modules are not ported. An optional `openan-observability-sdk-a2a` package lives under `a2a/` and is described in [A2A adapter](#a2a-adapter-optional-package). All duration metrics use seconds. The core tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version); the optional adapter leaves official main spans under the official plugin's scope and uses `a2at.observability` for its enrichment. The [Java to Python API mapping](#java-to-python-api-mapping) summarizes common idiom differences; it is not a complete API equivalence.
 
 ## Package and entry point
 

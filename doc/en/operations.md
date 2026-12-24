@@ -58,4 +58,4 @@ For trace gaps, capture and propagate context across threads and W3C headers acr
 
 ## Verification boundary
 
-The Python unit tests use in-memory OpenTelemetry exporters and fake exporters; they do not require a Collector or network access and do not establish end-to-end delivery with a real Collector and backend. Validate the actual protocol, TLS, authentication, Collector pipelines, and backend queries in the target deployment.
+The Python unit tests use in-memory exporters, mocked exporter wiring, and a loopback OTLP/HTTP server; they require no real Collector or external network access. They exercise real OTLP/HTTP request paths against the local server and exporter selection/TLS argument wiring, but they do not perform real gRPC or TLS handshakes and do not establish end-to-end delivery with a real Collector and backend. Validate the actual protocol, TLS, authentication, Collector pipelines, and backend queries in the target deployment. See [integration coverage](integration-coverage.md) for the exact boundary.

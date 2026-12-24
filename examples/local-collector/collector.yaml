@@ -1,0 +1,35 @@
+# Minimal local OpenTelemetry Collector example for inspecting OTLP exports
+# from the Python SDK. It only receives OTLP and prints batches to stdout; it
+# is not a storage stack, dashboard, or production deployment.
+#
+# This file is an example, not part of the automated test suite.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  debug:
+    verbosity: detailed
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

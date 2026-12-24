@@ -19,9 +19,9 @@ Application code ──> OpenAN SDK ──> OpenTelemetry SDK ──OTLP──> 
 | Workflow | Workflow and step spans | Workflow and step duration/count | `workflow` and `step` events |
 | Agent | Agent substep spans | Substep duration/count and token usage | `agent.lcm` and `substep` events |
 
-Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version).
+Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The core tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version); the optional A2A adapter leaves official main spans under the official plugin's scope and uses `a2at.observability` for its enrichment.
 
-See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), [A2A integration](doc/en/a2a-integration.md), and [development guide](doc/en/development-guide.md).
+See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), [A2A integration](doc/en/a2a-integration.md), [business metrics view](doc/en/business-metrics-view.md), [integration coverage](doc/en/integration-coverage.md), and [development guide](doc/en/development-guide.md).
 
 ## Install
 
@@ -139,7 +139,7 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 ## Optional A2A adapter
 
-The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests are not present on this documentation-only branch.
+The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations.
 
 ## Trace context propagation
 
@@ -205,17 +205,26 @@ Install the package in editable mode:
 python -m pip install -e .
 ```
 
-Run the self-contained test suite and lint check (no Collector or network access is required):
+Run the self-contained core test suite and lint check (no Collector or external network access is required):
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m ruff check src tests examples
+.\.venv\Scripts\ruff.exe check src tests a2a/src a2a/tests examples
 git diff --check
 ```
 
-The complete code branch's self-contained unittest suite contains 99 tests. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. The suite covers YAML loading and Java parity, signal names, traces and extension rules, metrics and dimensions, logs and redaction, configuration resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate.
+The core unittest suite contains 143 tests at this branch. Most use in-memory OpenTelemetry exporters; `tests/test_otlp_http.py` also drives real OTLP/HTTP exporters against a loopback HTTP server, `tests/test_exporter_wiring.py` checks the real exporter-building path with mocked HTTP/gRPC exporter classes, and `tests/test_propagation.py` restores captured headers in a fresh Python child process. The suite covers YAML loading, Java parity and loader schema negatives; signal names, traces and extension rules, metrics and dimensions, logs and redaction; configuration resolution and diagnostics; PEM/DER certificates and temporary-file cleanup; exporter selection, headers, timeouts and TLS wiring; OTLP/HTTP failure and recovery; flush hard timeouts, exporter updates and close races; instance identity; trace propagation (including wrap helpers and cross-process task-context restoration); stream cancellation; and the `set_enabled` runtime gate.
 
-Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The Python package ports only the Java core module; Java-specific adapters are out of scope.
+With the adapter, its test dependencies, and the core SDK installed, run the adapter suite (52 tests at this branch):
+
+```powershell
+$env:PYTHONPATH = "$PWD\a2a\src"
+.\.venv\Scripts\python.exe -m unittest discover -s a2a\tests -v
+```
+
+The tests do not establish end-to-end delivery to a real Collector or backend, and they do not perform real gRPC or TLS handshakes. See the [integration coverage](doc/en/integration-coverage.md) page for the exact boundary.
+
+Commit messages follow Conventional Commits, and every commit must include a DCO sign-off. Signal-definition changes must increment the applicable YAML version and update both language versions of the API reference, signal catalog, and development guide. The core Python package ports the Java core module; the optional in-repository A2A adapter is separate, and Java-specific adapters (A2A-Java and Log4j2) are out of scope.
 
 ## License
 
