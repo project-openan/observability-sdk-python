@@ -294,9 +294,10 @@ class ObservabilitySdk:
         The trace, metric, and log providers are flushed concurrently on daemon
         threads. Returns False when the deadline expires before all providers
         finish, a provider flush fails, or an exporter has failed since the
-        previous flush. ``SdkConfig.export_timeout`` controls the exporter
-        deadline; batch processor timeout settings are not a reliable deadline
-        on every OpenTelemetry Python release.
+        previous flush. ``SdkConfig.export_timeout`` sets the OTLP exporter
+        request timeout; for traces and logs the SDK caps that timeout at the
+        effective ``BatchConfig.export_timeout``. ``flush(timeout)`` itself is
+        always a hard wait deadline.
         """
 
         if (
@@ -475,6 +476,10 @@ def _exporter_timeout(seconds: float) -> float:
     return seconds
 
 
+def _effective_batch_exporter_timeout(export_timeout: float, batch_timeout: float) -> float:
+    return min(_exporter_timeout(export_timeout), _batch_timeout_millis(batch_timeout) / 1000.0)
+
+
 def _histogram_views(aggregation: str) -> list[View]:
     if aggregation == "base2_exponential_bucket_histogram":
         return [
@@ -515,7 +520,9 @@ def _same_provider_settings(left: ResolvedSdkConfig, right: ResolvedSdkConfig) -
 
 def _build_exporters(config: ResolvedSdkConfig) -> tuple[SpanExporter, MetricExporter, LogRecordExporter]:
     created: list[Any] = []
-    timeout = _exporter_timeout(config.export_timeout)
+    metric_timeout = _exporter_timeout(config.export_timeout)
+    span_timeout = _effective_batch_exporter_timeout(config.export_timeout, config.span_batch.export_timeout)
+    log_timeout = _effective_batch_exporter_timeout(config.export_timeout, config.log_batch.export_timeout)
     try:
         if config.protocol == "grpc":
             import grpc
@@ -533,21 +540,21 @@ def _build_exporters(config: ResolvedSdkConfig) -> tuple[SpanExporter, MetricExp
             span = OTLPSpanExporter(
                 endpoint=config.endpoint,
                 headers=dict(config.headers),
-                timeout=timeout,
+                timeout=span_timeout,
                 credentials=credentials,
             )
             created.append(span)
             metric = OTLPMetricExporter(
                 endpoint=config.endpoint,
                 headers=dict(config.headers),
-                timeout=timeout,
+                timeout=metric_timeout,
                 credentials=credentials,
             )
             created.append(metric)
             logs = OTLPLogExporter(
                 endpoint=config.endpoint,
                 headers=dict(config.headers),
-                timeout=timeout,
+                timeout=log_timeout,
                 credentials=credentials,
             )
             created.append(logs)
@@ -562,13 +569,12 @@ def _build_exporters(config: ResolvedSdkConfig) -> tuple[SpanExporter, MetricExp
                 "client_key_file": str(config.client_private_key) if config.client_private_key else None,
                 "client_certificate_file": str(config.client_certificate) if config.client_certificate else None,
                 "headers": dict(config.headers),
-                "timeout": timeout,
             }
-            span = OTLPSpanExporter(endpoint=f"{config.endpoint}/v1/traces", **common)
+            span = OTLPSpanExporter(endpoint=f"{config.endpoint}/v1/traces", timeout=span_timeout, **common)
             created.append(span)
-            metric = OTLPMetricExporter(endpoint=f"{config.endpoint}/v1/metrics", **common)
+            metric = OTLPMetricExporter(endpoint=f"{config.endpoint}/v1/metrics", timeout=metric_timeout, **common)
             created.append(metric)
-            logs = OTLPLogExporter(endpoint=f"{config.endpoint}/v1/logs", **common)
+            logs = OTLPLogExporter(endpoint=f"{config.endpoint}/v1/logs", timeout=log_timeout, **common)
             created.append(logs)
         return span, metric, logs
     except Exception:

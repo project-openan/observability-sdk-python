@@ -634,6 +634,39 @@ class SdkRuntimeTest(unittest.TestCase):
         finally:
             sdk.close()
 
+    def test_effective_batch_timeouts_are_applied_to_exporters(self):
+        from openan_observability_sdk import sdk as sdk_module
+
+        self.assertEqual(0.05, sdk_module._effective_batch_exporter_timeout(5.0, 0.05))
+        self.assertEqual(0.25, sdk_module._effective_batch_exporter_timeout(0.25, 1.0))
+        self.assertEqual(30.0, sdk_module._effective_batch_exporter_timeout(0.0, 0.0))
+        self.assertEqual(0.25, sdk_module._effective_batch_exporter_timeout(0.25, 0.0))
+
+        created = []
+
+        class _Recorder:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                created.append(self)
+
+            def shutdown(self):
+                pass
+
+        config = base_config(
+            protocol="http/protobuf",
+            endpoint="http://localhost:4318",
+            export_timeout=5.0,
+            span_batch=BatchConfig(export_timeout=0.05),
+            log_batch=BatchConfig(export_timeout=0.1),
+        ).resolve()
+        with (
+            patch("opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter", _Recorder),
+            patch("opentelemetry.exporter.otlp.proto.http.metric_exporter.OTLPMetricExporter", _Recorder),
+            patch("opentelemetry.exporter.otlp.proto.http.log_exporter.OTLPLogExporter", _Recorder),
+        ):
+            sdk_module._build_exporters(config)
+        self.assertEqual([0.05, 5.0, 0.1], [item.kwargs["timeout"] for item in created])
+
     def test_cancellation_processor_is_registered_before_batch(self):
         sdk, exporters = start_with_fakes()
         try:

@@ -178,7 +178,7 @@ with ObservabilitySdk.start() as sdk:
 | `metric_interval`（秒） | `OTEL_METRIC_EXPORT_INTERVAL`（毫秒） | 60 秒，最小 1 毫秒 |
 | `headers` | `OTEL_EXPORTER_OTLP_HEADERS` | 无请求 Header |
 | `trusted_certificate` | `OTEL_EXPORTER_OTLP_CERTIFICATE` | 系统信任库；支持 PEM bundle 或 DER X.509 CA；要求 `https`；空白环境变量视为未设置 |
-| `export_timeout`（秒） | `OTEL_EXPORTER_OTLP_TIMEOUT`（毫秒） | 10 秒；`0` 映射为一年近似 Exporter 超时（见限制） |
+| `export_timeout`（秒） | `OTEL_EXPORTER_OTLP_TIMEOUT`（毫秒） | 10 秒；允许 `0`（见超时说明） |
 | `histogram_aggregation` | `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | `explicit_bucket_histogram`；也支持 `base2_exponential_bucket_histogram` |
 | `capture_a2a_payloads` | — | `True` |
 | `redact_sensitive_data` | — | `False` |
@@ -189,7 +189,7 @@ HTTP/protobuf 请填写 Collector 基础 URL；SDK 会补上 `/v1/traces`、`/v1
 
 `histogram_aggregation=explicit_bucket_histogram` 对五个 A2A-T 时长直方图使用以秒为单位的固定边界；`base2_exponential_bucket_histogram` 对所有直方图使用指数直方图。MeterProvider 使用 `TraceBasedExemplarFilter`，因此 `observe.metric(..., span=span)` 可关联基于 Trace 的 exemplar；exemplar 是否可见还取决于采样、Collector 和后端。
 
-当前 OpenTelemetry Python 批处理器可能因版本不同而忽略 `export_timeout_millis`，因此 `BatchConfig.export_timeout` 不是可靠的导出截止时间。`BatchConfig.export_timeout=0` 映射为处理器默认值（30000 毫秒）。`SdkConfig.export_timeout` 作为 OTLP Exporter 超时传入；`0` 映射为一年（365 天），作为 Java“无截止时间”的实际近似，因为 `None` 会回退到环境变量/默认值；它不是字面上的无限超时。周期 Metric reader 的 `export_timeout_millis` 由 `SdkConfig.export_timeout` 推导，零值使用 30000 毫秒。`flush(timeout)` 是独立的硬截止等待：它在 daemon 线程上执行 Provider flush，截止时间到达时返回 `False`，但超时的 Provider flush 可能在后台继续运行。详见[运维排障](doc/zh/运维排障.md)。
+OpenTelemetry Python 批处理器会忽略 `export_timeout_millis`，因此 SDK 将有效批处理超时应用到 OTLP 请求本身。Span 与 Log 的 Exporter 请求超时取有效 `SdkConfig.export_timeout` 与 `BatchConfig.export_timeout` 的较小值：`SdkConfig.export_timeout=0` 映射为一年（365 天），作为 Java“无截止时间”的实际近似（`None` 会回退到环境变量/默认值）；`BatchConfig.export_timeout=0` 映射为 30000 毫秒。Metric 直接使用 `SdkConfig.export_timeout`；周期 Metric reader 的 `export_timeout_millis` 仍由 `SdkConfig.export_timeout` 推导，零值使用 30000 毫秒。这些 Exporter 超时约束单次 OTLP 导出请求，不约束排队或整个批处理周期。`flush(timeout)` 是独立的硬截止等待：它在 daemon 线程上执行 Provider flush，截止时间到达时返回 `False`，但超时的 Provider flush 可能在后台继续运行。详见[运维排障](doc/zh/运维排障.md)。
 
 运行中调用 `sdk.set_enabled(False)` 可暂停 SDK 新建记录；`close()` 不会清除启用开关。`sdk.update_exporters(config)` 解析并构建替换 Exporter，用当前 Provider 的 `force_flush()` 排空，然后在保留 Provider 和 Instrument 的情况下替换 Exporter；只允许修改 endpoint、protocol、headers、export timeout 和 TLS。服务名、Metric 间隔、直方图聚合、payload/脱敏策略以及 Span/Log 批处理参数在 Provider 创建后固定；`enabled` 既不比较也不应用。更新不调用 `sdk.flush()`，不会因历史导出失败而拒绝，也不会推进 flush 的失败上报基线。被拒绝、失败、已关闭或正在重配置时返回 `False` 而不抛异常；Provider `force_flush()` 失败会拒绝更新并 shutdown 替换 Exporter；旧 Exporter shutdown 失败时返回 `False`，但不回滚已安装的替换。
 

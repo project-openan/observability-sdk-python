@@ -57,7 +57,7 @@ with ObservabilitySdk.start(SdkConfig(service_name="diagnosis-agent")) as sdk:
 | `headers` | `OTEL_EXPORTER_OTLP_HEADERS` | 无 | 显式映射替代环境变量 Header，且不做百分号解码；名称归一化为小写 |
 | `trusted_certificate` | `OTEL_EXPORTER_OTLP_CERTIFICATE` | 系统信任库 | PEM 证书、PEM bundle 或 DER X.509 CA；要求使用 `https`；空白环境变量视为未设置 |
 | `client_certificate` + `client_private_key` | — | 无 | 双向 TLS 的 PEM 客户端证书和私钥；必须同时设置；要求使用 `https` |
-| `export_timeout` | `OTEL_EXPORTER_OTLP_TIMEOUT` | 10 秒 | 字段单位为秒；`0` 映射为一年近似 Exporter 超时（见限制） |
+| `export_timeout` | `OTEL_EXPORTER_OTLP_TIMEOUT` | 10 秒 | 字段单位为秒；允许 `0`（见超时说明） |
 | `histogram_aggregation` | `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | `explicit_bucket_histogram` | 也可为 `base2_exponential_bucket_histogram` |
 | `capture_a2a_payloads` | — | `True` | `False` 时移除 A2A request/response 属性，结构化 `message` 正文替换为 `[REDACTED]` |
 | `redact_sensitive_data` | — | `False` | 开启凭据/URL 清理及通用日志敏感键整值屏蔽 |
@@ -69,7 +69,7 @@ with ObservabilitySdk.start(SdkConfig(service_name="diagnosis-agent")) as sdk:
 
 HTTP/protobuf 请填写 Collector 基础 URL；SDK 会补上 `/v1/traces`、`/v1/metrics` 和 `/v1/logs`。环境变量 Header 值按 `%XX` 解码（`+` 解码为空格），名称归一化为小写；归一化后重名、控制字符或格式错误会被拒绝，错误信息不回显值。直接传给 `SdkConfig.headers` 的值保持原样，名称同样归一化为小写；重名、非法名称或控制字符会被拒绝。空白 `OTEL_EXPORTER_OTLP_CERTIFICATE` 视为未设置；显式空白或非法路径会被拒绝。`trusted_certificate` 要求 `https` endpoint，支持 PEM、PEM bundle 或 DER X.509 CA。DER CA 会转换为 PEM：gRPC 使用转换后的 PEM 字节作为根证书，HTTP/protobuf 使用系统临时目录中的临时 `.pem` 文件。该配置被成功的 `update_exporters()` 替换、失败或被拒绝的替换配置被丢弃，以及 `close()` 关闭当前配置时，SDK 会删除该临时文件；进程异常退出可能留下它。客户端证书和私钥仅支持 PEM，且必须同时配置；自定义 CA 或客户端证书要求 `https`。
 
-当前 OpenTelemetry Python 批处理器可能忽略 `export_timeout_millis`，因此 `BatchConfig.export_timeout` 不是可靠的导出截止时间。`BatchConfig.export_timeout=0` 映射为处理器默认值（30000 毫秒）。`SdkConfig.export_timeout` 作为 OTLP Exporter 超时传入；`0` 映射为一年（365 天），作为 Java“无截止时间”的实际近似，因为 `None` 会回退到环境变量/默认值；它不是字面上的无限超时。周期 Metric reader 的 `export_timeout_millis` 由 `SdkConfig.export_timeout` 推导，零值使用 30000 毫秒。`flush(timeout)` 是独立的硬截止等待，行为见上文；超时的 Provider flush 可能在后台继续。
+OpenTelemetry Python 批处理器会忽略 `export_timeout_millis`，因此 SDK 将有效批处理超时应用到 OTLP 请求本身。Span 与 Log 的 Exporter 请求超时取有效 `SdkConfig.export_timeout` 与 `BatchConfig.export_timeout` 的较小值：`SdkConfig.export_timeout=0` 映射为一年（365 天），作为 Java“无截止时间”的实际近似（`None` 会回退到环境变量/默认值）；`BatchConfig.export_timeout=0` 映射为 30000 毫秒。Metric 直接使用 `SdkConfig.export_timeout`；周期 Metric reader 的 `export_timeout_millis` 仍由 `SdkConfig.export_timeout` 推导，零值使用 30000 毫秒。这些 Exporter 超时约束单次 OTLP 导出请求，不约束排队或整个批处理周期。`flush(timeout)` 是独立的硬截止等待，行为见上文；超时的 Provider flush 可能在后台继续。
 
 `explicit_bucket_histogram` 对五个 A2A-T 时长直方图使用以秒为单位的固定边界（`0.001` 至 `3600`）；`base2_exponential_bucket_histogram` 对所有直方图使用指数直方图。MeterProvider 使用 `TraceBasedExemplarFilter`；`metric(..., span=span)` 可关联 Trace 以支持 exemplar 采样（仍需采样以及 Collector/后端支持才能看到 exemplar）。Tracer、Meter 和 Logger 使用 Instrumentation Scope `a2at.observability`。
 
