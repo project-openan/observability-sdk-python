@@ -15,10 +15,23 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-"""Optional OpenAN enrichment for the official A2A Python SDK OpenTelemetry plugin."""
+"""Optional OpenAN observability for the A2A Python SDK."""
 
 from openan_observability_sdk_a2a.options import A2AEnrichmentOptions
 from openan_observability_sdk_a2a.plugin import OpenanEnrichmentPlugin, create_a2a_plugin
+from openan_observability_sdk_a2a.wrappers import (
+    OpenanA2ARequestHandler,
+    OpenanA2ATransport,
+    observe_a2a_request_handler,
+    observe_a2a_transport,
+)
 
-__all__ = ["A2AEnrichmentOptions", "OpenanEnrichmentPlugin", "create_a2a_plugin"]
-
+__all__ = [
+    "A2AEnrichmentOptions",
+    "OpenanA2ARequestHandler",
+    "OpenanA2ATransport",
+    "OpenanEnrichmentPlugin",
+    "create_a2a_plugin",
+    "observe_a2a_request_handler",
+    "observe_a2a_transport",
+]

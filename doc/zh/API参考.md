@@ -153,13 +153,17 @@ with TraceContextPropagation.extract_to_current(headers):
 
 ## A2A 适配包（可选）
 
-`openan-observability-sdk-a2a` 是可选的 Python 包，复用官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 创建主 `CLIENT`/`SERVER` Span、传播 W3C 上下文并管理流生命周期。核心 SDK 不依赖它，且它尚未单独发布到 PyPI。该包导出：
+`openan-observability-sdk-a2a` 是可选的 Python 包，提供两种观测路径。对官方内置 `a2a-sdk` 客户端与请求处理器，它复用官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 创建主 `CLIENT`/`SERVER` Span、传播 W3C 上下文并管理流生命周期。对不经过该插件的自定义 `ClientTransport` 与 `RequestHandler`，独立包装器创建并持有主 Span，输出相同的 OpenAN 遥测。核心 SDK 不依赖它，且它尚未单独发布到 PyPI。该包导出：
 
 - `create_a2a_plugin(sdk_or_observe, *, options=None)`：返回 `SequentialPluginManager`，其中官方插件在前、`OpenanEnrichmentPlugin` 在后；`sdk_or_observe` 可以是 `ObservabilitySdk` 或 `Observability`。
 - `A2AEnrichmentOptions(attribute_provider=None, response_observer=None)`：保存可选的同步回调。`attribute_provider(operation, request, side)` 返回要合并到协议映射之上的属性；`response_observer(operation, request, response, span)` 观察 unary 与流结果。
 - `OpenanEnrichmentPlugin(observe, options=None)`：用于手动组合的增强插件；必须把官方插件注册在它之前。
+- `observe_a2a_transport(transport, sdk_or_observe, *, options=None)` 与 `observe_a2a_request_handler(handler, sdk_or_observe, *, options=None)`：为自定义实现返回 `OpenanA2ATransport` 与 `OpenanA2ARequestHandler`；`sdk_or_observe` 可以是 `ObservabilitySdk` 或 `Observability`。
+- `OpenanA2ATransport(transport, observe, options=None)` 实现 `ClientTransport`；`OpenanA2ARequestHandler(handler, observe, options=None)` 实现 `RequestHandler`。两者的构造函数只接受 `Observability`；`options` 必须是 `A2AEnrichmentOptions` 实例或 `None`。
 
 请在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))`。增强逻辑在官方主 Span 上写入经校验的 OpenAN 属性，为 `SendStreamingMessage` 与 `SubscribeToTask` 增加 `-event`/`-end` 子 Span，并在 `a2at.observability` Scope 下记录仅客户端的 `gen_ai.client.operation.duration` 与流式耗时；服务端不记录耗时指标。官方插件创建的 Span 使用 `a2a-python-sdk.otel` Scope；被复用的传输层服务端 Span 保留传输层 Scope。增强逻辑不创建、也不结束主 Span。安装方式、方法与属性表、回调、禁用行为及限制见 [A2A 集成指南](A2A集成指南.md)。
+
+仅对不执行官方插件钩子的自定义 transport 或请求处理器使用包装器；同一次调用不要同时使用插件和包装器。包装器在 `a2at.observability` Scope 下创建主 Span、写入经校验的协议属性、注入或提取 W3C 上下文、增加 `-event`/`-end` 流子 Span，并记录仅客户端的耗时指标。除 `close` 外的所有 `ClientTransport` 方法都会产生 Span；除 `on_get_extended_agent_card` 外的所有 `RequestHandler` 方法都会产生 Span，该服务端方法直接透传且不创建 Span。SDK 禁用时，包装器透传调用，不产生 Span、指标、传播变更或回调。父级选择、错误与取消行为及回调时机见集成指南。
 
 ## Java 到 Python API 映射
 

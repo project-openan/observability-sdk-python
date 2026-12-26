@@ -34,18 +34,19 @@ class A2AEnrichmentOptions:
 
     Attributes:
         attribute_provider: Called as ``(operation, request, side)`` while the
-            official plugin's span is current. ``request`` is the A2A protocol
-            request payload (``ClientRequest.payload`` or
-            ``ServerRequest.payload``), ``side`` is ``"client"`` or
-            ``"server"``. Return SDK-defined attributes to merge over the
-            protocol attributes; return ``None`` or an invalid mapping to keep
-            the protocol attributes.
+            official plugin's span is current when using ``create_a2a_plugin``.
+            With the wrapper classes it is called before the wrapper's main
+            span is started. ``request`` is the A2A protocol request payload,
+            ``side`` is ``"client"`` or ``"server"``. Return SDK-defined
+            attributes to merge over the protocol attributes; return ``None``
+            or an invalid mapping to keep the protocol attributes.
         response_observer: Called as ``(operation, request, response, span)``
             with protocol payloads and the enrichment span. For unary client
-            success it receives the borrowed official span. For stream events
-            it receives the ``-event`` child span. For a stream end it receives
-            the ``-end`` child span and the last stream event. It is not called
-            for unary failures. The callback must not end the borrowed span.
+            success it receives the borrowed official span (plugin path) or the
+            wrapper's main span. For stream events it receives the ``-event``
+            child span. For a stream end it receives the ``-end`` child span
+            and the last stream event. It is not called for unary failures. The
+            callback must not end the span it receives.
     """
 
     attribute_provider: Callable[[str, Any, str], Mapping[str, Any] | None] | None = None

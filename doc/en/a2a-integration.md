@@ -2,9 +2,9 @@
 
 [简体中文](../zh/A2A集成指南.md) · [Documentation index](README.md) · [API reference](api-reference.md) · [OTel mapping](otel-mapping.md) · [Development guide](development-guide.md)
 
-`openan-observability-sdk-a2a` is an optional Python package that adds OpenAN A2A attributes, stream child spans, and client duration metrics on top of the official experimental OpenTelemetry plugin in `a2a-sdk`. The core `openan-observability-sdk` package does not depend on A2A or `a2a-sdk`; installing the optional adapter is what brings in `a2a-sdk`.
+`openan-observability-sdk-a2a` is an optional Python package with two ways to observe A2A calls. For the built-in `a2a-sdk` client and request handler, it adds OpenAN A2A attributes, stream child spans, and client duration metrics on top of the official experimental OpenTelemetry plugin. For custom `ClientTransport` and `RequestHandler` implementations that bypass that plugin, standalone wrappers create the main span and emit the same OpenAN telemetry. The core `openan-observability-sdk` package does not depend on A2A or `a2a-sdk`; installing the optional adapter is what brings in `a2a-sdk`.
 
-The adapter does not copy or reimplement the official plugin. The official `a2a.plugins.otel.OpenTelemetryPlugin` creates the main `CLIENT`/`SERVER` spans, injects and extracts W3C trace context, handles each stream event and the final response, and sets error status. The adapter's `OpenanEnrichmentPlugin` only adds enrichment on top of that official span.
+On the plugin path, the adapter does not copy or reimplement the official plugin. The official `a2a.plugins.otel.OpenTelemetryPlugin` creates the main `CLIENT`/`SERVER` spans, injects and extracts W3C trace context, handles each stream event and the final response, and sets error status. The adapter's `OpenanEnrichmentPlugin` only adds enrichment on top of that official span. The wrapper path is described in [Custom transports and request handlers](#custom-transports-and-request-handlers).
 
 ## What each component owns
 
@@ -12,6 +12,8 @@ The adapter does not copy or reimplement the official plugin. The official `a2a.
 |---|---|
 | Official `OpenTelemetryPlugin` | One main `CLIENT`/`SERVER` span per A2A call; W3C `traceparent`/`tracestate` injection and extraction; stream per-event handling and final-response handling; error status and its own attributes on the main span; reuse of an existing HTTP or gRPC transport `SERVER` span (`is_owned=False`, so the transport keeps ownership of the span's lifetime). |
 | `OpenanEnrichmentPlugin` | Validated OpenAN protocol attributes on the official span through `observe.enrich_a2a_span()` and a borrowed `ObservationSpan` from `observe.borrow_a2a_span()`; `${operation}-event` and `${operation}-end` children for the two streaming operations; client-only duration metrics. It never creates or ends the main span and never reads or writes the official plugin's private `_SPAN_KEY` state. |
+| `OpenanA2ATransport` | Wrapper path: implements `ClientTransport`; owns the main `CLIENT` span, W3C propagation, stream children, client duration metrics, and delegates every transport method to the wrapped implementation. |
+| `OpenanA2ARequestHandler` | Wrapper path: implements `RequestHandler`; owns the main `SERVER` span, extracts an active or incoming parent, records stream children, and delegates every handler method to the wrapped implementation. |
 
 Inside the official `wrap_client_call` and `wrap_server_call` hooks, the enrichment plugin calls `trace.get_current_span()` and accepts the span only when it is recording, its kind matches the call side (`CLIENT` or `SERVER`), and its public `a2a.method.name` attribute equals the canonical operation. A recording span with the wrong kind or method is left untouched, so enrichment never changes an unrelated application span.
 
@@ -39,7 +41,7 @@ $env:PYTHONPATH = 'a2a/src'
 PYTHONPATH=a2a/src python your_app.py
 ```
 
-The adapter is not yet published as a separate package on PyPI, so `pip install openan-observability-sdk-a2a` is not a supported installation path for this version. The `a2a/` sources and tests live on the adapter code branch; this documentation-only branch does not contain them.
+The adapter is not yet published as a separate package on PyPI, so `pip install openan-observability-sdk-a2a` is not a supported installation path for this version. The `a2a/` sources and tests are part of this repository.
 
 ## Register the composed plugin
 
@@ -266,14 +268,45 @@ Client transports deliver a `StreamResponse` wrapper, while server handlers may 
 
 The environment variable is read when the official plugin is constructed, so set it before calling `create_a2a_plugin`. A non-recording official span (for example due to sampling) is also not enriched.
 
+## Custom transports and request handlers
+
+The composed plugin observes calls made through the built-in `a2a-sdk` client and `DefaultRequestHandlerV2`. A custom `ClientTransport` or `RequestHandler` does not execute the official plugin hooks. Wrap it explicitly:
+
+```python
+from openan_observability_sdk import ObservabilitySdk
+from openan_observability_sdk_a2a import observe_a2a_request_handler, observe_a2a_transport
+
+sdk = ObservabilitySdk.start()
+transport = observe_a2a_transport(MyTransport(...), sdk)
+handler = observe_a2a_request_handler(MyHandler(...), sdk)
+```
+
+`observe_a2a_transport(transport, sdk_or_observe, *, options=None)` returns `OpenanA2ATransport`; `observe_a2a_request_handler(handler, sdk_or_observe, *, options=None)` returns `OpenanA2ARequestHandler`. The factories accept an `ObservabilitySdk` (the factory calls `sdk.observe()`) or an `Observability`. The constructors `OpenanA2ATransport(transport, observe, options=None)` and `OpenanA2ARequestHandler(handler, observe, options=None)` accept only an `Observability`. `options` must be an `A2AEnrichmentOptions` instance or `None`; invalid argument types raise `TypeError`.
+
+Use either `create_a2a_plugin` or a wrapper for one call, not both. If the wrapped implementation already runs the official plugin hooks, wrapping it again creates duplicate spans and metrics.
+
+| Wrapper behavior | Details |
+|---|---|
+| Main span | The wrapper creates and owns one main `CLIENT` or `SERVER` span per traced call, with the canonical operation name and the OpenAN scope `a2at.observability`. It writes the same validated protocol attributes and applies the same extension rules as the plugin path. |
+| Covered operations | All `ClientTransport` methods except `close` are traced, including `get_extended_agent_card`. All `RequestHandler` methods except `on_get_extended_agent_card` are traced. The server `on_get_extended_agent_card` method passes straight through without a span because `GetExtendedAgentCard` is client-only in the A2A trace catalog. |
+| Client propagation | The wrapper injects W3C `traceparent`/`tracestate` into a copy of `ClientCallContext.service_parameters` (creating a context when the caller passes `None`). The original context is not mutated. |
+| Server parent | If a valid span is current, the wrapper uses it as parent. Otherwise it extracts W3C context from `ServerCallContext.state["headers"]` (HTTP headers, matched case-insensitively) or `state["grpc_context"].invocation_metadata()` (gRPC metadata, string keys, string or UTF-8 bytes values). With neither source it starts a new trace. Trace headers are not written to span attributes. |
+| Streams | For `SendStreamingMessage` and `SubscribeToTask`, the wrapper creates one `${operation}-event` child per event and one `${operation}-end` child when the stream ends, errors, or is closed early. Each event span is recorded before the event is yielded. An early consumer close closes the delegate iterator once, records the end child and client metrics, and leaves the main and end spans successful. |
+| Errors and cancellation | `asyncio.CancelledError` is not a failure. Other exceptions set `error.type` to the exception class name and mark the main span as error. A failed stream also sets `error.type` and error status on the `-end` child. Client duration metrics include the failure `error.type` dimension. |
+| Client metrics | Client wrappers record `gen_ai.client.operation.duration` for every traced operation and `gen_ai.agent.a2a.streaming.duration` for streaming operations, with the wrapper main span as exemplar context. Server wrappers record no duration metrics. |
+| Callbacks | `attribute_provider` runs before the wrapper main span starts (the current span is the ambient context, not the new main span). `response_observer` receives the wrapper main span after a successful unary call, each `-event` child, and the `-end` child plus the last event at stream end; failed unary calls do not call it. Exceptions are logged and ignored. Do not end or close the span passed to the observer. |
+| Disabled SDK | When the OpenAN SDK is disabled, wrappers pass calls and streams through without spans, metrics, propagation changes, or callbacks. `A2A_OTEL_PLUGIN_ENABLED` controls the official plugin path only and does not disable wrappers. |
+
+`OpenanA2ATransport.close()` delegates to the wrapped transport. Wrappers implement the `a2a-sdk` 1.4.1 `ClientTransport` and `RequestHandler` interfaces; methods added to those interfaces in a future `a2a-sdk` version require a wrapper update before they can be observed.
+
 ## Java comparison
 
 | Java SDK component | Python A2A adapter equivalent |
 |---|---|
-| `ObservedClientTransport` | The official OTel plugin creates the client span, injects and extracts W3C context, and owns its lifecycle; enrichment adds OpenAN attributes, stream children, and client duration metrics. There is no separate observed client transport wrapper. |
-| `ObservedRequestHandler` / `ServerPublisher` | The official OTel plugin creates the server span and enrichment adds OpenAN attributes and stream children. When an HTTP or gRPC transport `SERVER` span already exists, the official plugin reuses it with `is_owned=False` instead of creating a duplicate. |
-| Java A2A enrichers | Reuse the official plugin's base span and add OpenAN protocol attributes, `-event`/`-end` children, and client metrics. Enrichment does not create its own base span. |
-| `ObservedHttpHandler` | No separate Python wrapper. The official plugin covers the `DefaultRequestHandlerV2` path uniformly, including HTTP and gRPC transport server spans. |
+| `ObservedClientTransport` | On the plugin path, the official OTel plugin creates the client span, injects and extracts W3C context, and owns its lifecycle; enrichment adds OpenAN attributes, stream children, and client duration metrics. For custom transports, `OpenanA2ATransport` owns the main span and emits the same OpenAN telemetry. |
+| `ObservedRequestHandler` / `ServerPublisher` | On the plugin path, the official OTel plugin creates the server span and enrichment adds OpenAN attributes and stream children. When an HTTP or gRPC transport `SERVER` span already exists, the official plugin reuses it with `is_owned=False` instead of creating a duplicate. For custom request handlers, `OpenanA2ARequestHandler` owns the server span and uses an active span or extracted context as parent. |
+| Java A2A enrichers | The plugin path reuses the official plugin's base span and adds OpenAN protocol attributes, `-event`/`-end` children, and client metrics. The wrapper path creates its own main span for custom implementations that the official plugin cannot see. |
+| `ObservedHttpHandler` | No separate Python wrapper for the JDK `HttpServer`. The official plugin covers `DefaultRequestHandlerV2`, and `OpenanA2ARequestHandler` covers custom request handlers, including HTTP and gRPC transport server spans used as parents. |
 
 There is no Python equivalent of the Java Log4j2 log bridge in this adapter; it adds traces and metrics only.
 
@@ -281,12 +314,12 @@ There is no Python equivalent of the Java Log4j2 log bridge in this adapter; it 
 
 - The official plugin is experimental. Upgrade `a2a-sdk` only within the pinned range and re-verify integration behavior; future releases may change the plugin API or its attributes.
 - Enrichment identifies the official main span through the public `a2a.method.name` attribute and the recording span's kind. If the official plugin renames or stops writing that attribute, enrichment silently no-ops; the protocol call still succeeds through the official plugin.
-- Only calls that pass through the official plugin's hook path are enriched. Custom handlers or transports that bypass the officially registered plugin are not automatically observed, and the adapter does not patch arbitrary A2A code.
-- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions. The core package version is aligned to 1.0.0 on this branch, but this documentation-only branch does not include the adapter sources or tests.
+- Only calls that pass through the official plugin's hook path are automatically enriched. Custom transports or handlers that bypass the officially registered plugin are observed only when wrapped with `observe_a2a_transport` or `observe_a2a_request_handler`; the adapter does not patch arbitrary A2A code.
+- The adapter requires core `openan-observability-sdk>=1.0.0,<2` and uses its A2A span helpers and signal definitions.
 - Do not register a second official `OpenTelemetryPlugin` or enable legacy A2A tracing alongside the composed manager. The official plugin disables legacy tracing when it is constructed.
 - The mapping intentionally omits message text, artifact content, push-notification URLs and tokens, and authentication headers. Application callbacks receive raw protocol request and response payloads and are responsible for handling them appropriately.
 
-The adapter code branch contains 52 tests under `a2a/tests`; its core suite contains 99 tests. The adapter tests use the installed `a2a-sdk` 1.4.1 plugins and proto types with in-memory OpenTelemetry exporters. Those suites are not present on this documentation-only branch, so they were not run here. After merging with the code branch, run them with:
+The adapter tests under `a2a/tests` use the installed `a2a-sdk` 1.4.1 plugins and proto types with in-memory OpenTelemetry exporters. Run them with:
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'

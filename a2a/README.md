@@ -1,10 +1,15 @@
 # OpenAN Observability SDK for A2A (Python)
 
-Optional package that combines the official
-[`a2a-sdk`](https://pypi.org/project/a2a-sdk/) OpenTelemetry plugin with OpenAN
-A2A-T enrichment. It does **not** reimplement the official plugin: main spans,
-W3C trace-context propagation and the stream lifecycle stay in
-`a2a.plugins.otel.OpenTelemetryPlugin`.
+Optional package with two ways to observe A2A calls:
+
+- For the built-in [`a2a-sdk`](https://pypi.org/project/a2a-sdk/) client and
+  request handler, it combines the official `OpenTelemetryPlugin` with OpenAN
+  A2A-T enrichment. It does **not** reimplement the official plugin: main spans,
+  W3C trace-context propagation and the stream lifecycle stay in
+  `a2a.plugins.otel.OpenTelemetryPlugin`.
+- For custom `ClientTransport` or `RequestHandler` implementations that bypass
+  the official plugin hooks, standalone wrappers create the main span and emit
+  the same OpenAN attributes, stream children and client duration metrics.
 
 Requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and
 `openan-observability-sdk>=1.0.0,<2`.
@@ -111,6 +116,9 @@ plugins.set_global(create_a2a_plugin(sdk, options=options))
 
 ### Disabling
 
+These switches apply to the composed-plugin path. Wrappers are controlled by the
+OpenAN SDK `enabled` flag only.
+
 - `A2A_OTEL_PLUGIN_ENABLED=false` set before the plugin is constructed turns
   the official plugin into a no-op. No main span is created and enrichment
   safely does nothing; it never creates a replacement span.
@@ -118,6 +126,64 @@ plugins.set_global(create_a2a_plugin(sdk, options=options))
   no-op. Main spans remain under the official plugin's control.
 - Unknown or future A2A SDK method names are not enriched. The official
   plugin still handles the call.
+
+## Custom transports and request handlers
+
+The composed plugin observes calls made through the built-in `a2a-sdk` client
+and `DefaultRequestHandlerV2`. A custom transport or request handler does not
+run the official plugin hooks. Wrap it explicitly instead:
+
+```python
+from openan_observability_sdk_a2a import (
+    observe_a2a_request_handler,
+    observe_a2a_transport,
+)
+
+transport = observe_a2a_transport(MyTransport(...), sdk)
+handler = observe_a2a_request_handler(MyHandler(...), sdk)
+```
+
+`observe_a2a_transport(transport, sdk_or_observe, *, options=None)` returns an
+`OpenanA2ATransport`; `observe_a2a_request_handler(handler, sdk_or_observe,
+*, options=None)` returns an `OpenanA2ARequestHandler`. The factories accept an
+`ObservabilitySdk` or an `Observability`; direct construction with
+`OpenanA2ATransport(transport, observe, options=None)` or
+`OpenanA2ARequestHandler(handler, observe, options=None)` accepts only an
+`Observability`. `options` is an optional `A2AEnrichmentOptions` instance.
+
+Use either `create_a2a_plugin` or a wrapper for one call, not both. Wrapping a
+transport or handler that already runs the official plugin hooks duplicates
+spans and metrics.
+
+Wrappers own the main `CLIENT` or `SERVER` span and use the OpenAN scope
+`a2at.observability`. They emit the same validated protocol attributes, stream
+`-event`/`-end` children and client-only duration metrics described above. In
+particular:
+
+- All client transport methods except `close` are traced, including
+  `GetExtendedAgentCard`. All server request-handler methods except
+  `on_get_extended_agent_card` are traced; that method is client-only in the
+  A2A trace catalog and passes straight through without a span.
+- Client wrappers inject W3C `traceparent`/`tracestate` into a copy of
+  `ClientCallContext.service_parameters`; the caller's context is not mutated.
+  Server wrappers use an active valid span as parent when one exists; otherwise
+  they extract W3C context from `ServerCallContext.state["headers"]` or
+  `state["grpc_context"].invocation_metadata()`. Trace headers are never
+  written to span attributes.
+- `asyncio.CancelledError` is not treated as a failure. Other exceptions set
+  `error.type` to the exception class name and mark the span as error. A client
+  stream closed early closes the delegate iterator once, records the end span
+  and duration metrics, and leaves the main and end spans successful.
+- `attribute_provider` runs before the wrapper main span starts and receives
+  `"client"` or `"server"`. `response_observer` receives the wrapper main span
+  for a successful unary call, each `-event` child while streaming, and the
+  `-end` child plus the last event at stream end. Unary failures do not call
+  it. Callback exceptions are logged and ignored; do not end or close the span
+  passed to the observer.
+- `OpenanA2ATransport.close()` delegates to the wrapped transport. When the
+  OpenAN SDK is disabled, wrappers pass calls and streams through without
+  spans, metrics, propagation changes or callbacks. `A2A_OTEL_PLUGIN_ENABLED`
+  does not disable wrappers.
 
 ## Advanced: manual composition
 
@@ -153,5 +219,6 @@ On POSIX shells:
 PYTHONPATH=a2a/src .venv/bin/python -m unittest discover -s a2a/tests
 ```
 
-The tests use the real installed `a2a-sdk` plugins and proto types with
-in-memory OpenTelemetry exporters.
+The tests cover both the composed official plugin path and the standalone
+transport/handler wrappers. They use the real installed `a2a-sdk` plugins and
+proto types with in-memory OpenTelemetry exporters.

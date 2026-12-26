@@ -2,9 +2,9 @@
 
 [English](../en/a2a-integration.md) · [文档索引](README.md) · [API 参考](API参考.md) · [OTel 映射说明](OTel映射说明.md) · [开发指南](开发指南.md)
 
-`openan-observability-sdk-a2a` 是可选的 Python 包，在官方实验性 `a2a-sdk` OpenTelemetry 插件之上增加 OpenAN A2A 属性、流子 Span 和客户端耗时指标。核心 `openan-observability-sdk` 不依赖 A2A 或 `a2a-sdk`；只有安装这个可选适配包才会引入 `a2a-sdk`。
+`openan-observability-sdk-a2a` 是可选的 Python 包，提供两种观测 A2A 调用的方式。对官方内置 `a2a-sdk` 客户端与请求处理器，它在官方实验性 OpenTelemetry 插件之上增加 OpenAN A2A 属性、流子 Span 和客户端耗时指标。对不经过该插件的自定义 `ClientTransport` 与 `RequestHandler`，独立包装器创建主 Span 并输出相同的 OpenAN 遥测。核心 `openan-observability-sdk` 不依赖 A2A 或 `a2a-sdk`；只有安装这个可选适配包才会引入 `a2a-sdk`。
 
-适配包不复制、也不重新实现官方插件。主 `CLIENT`/`SERVER` Span 的创建、W3C Trace 上下文注入与提取、每个流事件和最终响应的处理以及错误状态，均由官方 `a2a.plugins.otel.OpenTelemetryPlugin` 负责。适配包的 `OpenanEnrichmentPlugin` 只在这份官方 Span 之上增加增强信息。
+在插件路径上，适配包不复制、也不重新实现官方插件。主 `CLIENT`/`SERVER` Span 的创建、W3C Trace 上下文注入与提取、每个流事件和最终响应的处理以及错误状态，均由官方 `a2a.plugins.otel.OpenTelemetryPlugin` 负责。适配包的 `OpenanEnrichmentPlugin` 只在这份官方 Span 之上增加增强信息。包装器路径见[自定义传输与请求处理器](#自定义传输与请求处理器)。
 
 ## 各组件职责
 
@@ -12,6 +12,8 @@
 |---|---|
 | 官方 `OpenTelemetryPlugin` | 每次 A2A 调用创建一个主 `CLIENT`/`SERVER` Span；注入和提取 W3C `traceparent`/`tracestate`；处理每个流事件和最终响应；在官方 Span 上设置错误状态与官方属性；复用已有的 HTTP 或 gRPC 传输层 `SERVER` Span（`is_owned=False`，Span 生命周期仍由传输层持有）。 |
 | `OpenanEnrichmentPlugin` | 通过 `observe.enrich_a2a_span()` 和 `observe.borrow_a2a_span()` 借用的 `ObservationSpan` 在官方 Span 上写入经校验的 OpenAN 协议属性；仅为两个流式操作创建 `${operation}-event` 与 `${operation}-end` 子 Span；记录仅客户端耗时指标。它不创建、也不结束主 Span，不读写官方插件的私有 `_SPAN_KEY` 状态。 |
+| `OpenanA2ATransport` | 包装器路径：实现 `ClientTransport`；持有主 `CLIENT` Span、W3C 传播、流子 Span 和客户端耗时指标，并把所有传输方法委托给被包装实现。 |
+| `OpenanA2ARequestHandler` | 包装器路径：实现 `RequestHandler`；持有主 `SERVER` Span，提取当前或传入的父级，记录流子 Span，并把所有处理器方法委托给被包装实现。 |
 
 在官方 `wrap_client_call`、`wrap_server_call` 钩子执行期间，增强插件调用 `trace.get_current_span()`，仅当该 Span 正在录制、kind 与调用侧一致（`CLIENT` 或 `SERVER`），且公开属性 `a2a.method.name` 等于规范操作名时才附着。kind 或方法不匹配的录制中 Span 不会被修改，因此增强逻辑不会误改无关的应用 Span。
 
@@ -39,7 +41,7 @@ $env:PYTHONPATH = 'a2a/src'
 PYTHONPATH=a2a/src python your_app.py
 ```
 
-适配包尚未作为独立包发布到 PyPI，因此本版本的安装方式不支持 `pip install openan-observability-sdk-a2a`。`a2a/` 源码和测试位于适配包代码分支；本分支仅包含文档，不包含这些文件。
+适配包尚未作为独立包发布到 PyPI，因此本版本的安装方式不支持 `pip install openan-observability-sdk-a2a`。`a2a/` 源码和测试就在本仓库中。
 
 ## 注册组合插件
 
@@ -266,14 +268,45 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 
 环境变量在官方插件构造时读取，因此必须在调用 `create_a2a_plugin` 之前设置。不在录制中的官方 Span（例如被采样丢弃）同样不会被增强。
 
+## 自定义传输与请求处理器
+
+组合插件观测通过官方内置 `a2a-sdk` 客户端与 `DefaultRequestHandlerV2` 发起的调用。自定义 `ClientTransport` 或 `RequestHandler` 不会执行官方插件钩子，应显式包装：
+
+```python
+from openan_observability_sdk import ObservabilitySdk
+from openan_observability_sdk_a2a import observe_a2a_request_handler, observe_a2a_transport
+
+sdk = ObservabilitySdk.start()
+transport = observe_a2a_transport(MyTransport(...), sdk)
+handler = observe_a2a_request_handler(MyHandler(...), sdk)
+```
+
+`observe_a2a_transport(transport, sdk_or_observe, *, options=None)` 返回 `OpenanA2ATransport`；`observe_a2a_request_handler(handler, sdk_or_observe, *, options=None)` 返回 `OpenanA2ARequestHandler`。工厂函数接受 `ObservabilitySdk`（会调用 `sdk.observe()`）或 `Observability`。构造函数 `OpenanA2ATransport(transport, observe, options=None)` 与 `OpenanA2ARequestHandler(handler, observe, options=None)` 只接受 `Observability`。`options` 必须是 `A2AEnrichmentOptions` 实例或 `None`；参数类型非法时抛出 `TypeError`。
+
+同一调用只能使用 `create_a2a_plugin` 或包装器之一，不能同时使用。若被包装实现已经执行官方插件钩子，再次包装会产生重复 Span 与指标。
+
+| 包装器行为 | 说明 |
+|---|---|
+| 主 Span | 包装器为每个被观测调用创建并持有一个主 `CLIENT` 或 `SERVER` Span，使用规范操作名和 OpenAN Scope `a2at.observability`。它写入与插件路径相同的经校验协议属性，并应用相同的扩展规则。 |
+| 覆盖的方法 | 除 `close` 外，所有 `ClientTransport` 方法都会产生 Span，包括 `get_extended_agent_card`。除 `on_get_extended_agent_card` 外，所有 `RequestHandler` 方法都会产生 Span。服务端 `on_get_extended_agent_card` 直接透传且不创建 Span，因为 A2A Trace 目录把 `GetExtendedAgentCard` 定义为仅客户端操作。 |
+| 客户端传播 | 包装器把 W3C `traceparent`/`tracestate` 注入到 `ClientCallContext.service_parameters` 的副本中（调用方传入 `None` 时会创建上下文），不修改原上下文。 |
+| 服务端父级 | 如果存在有效当前 Span，包装器以其为父级；否则从 `ServerCallContext.state["headers"]`（HTTP 请求头，键大小写不敏感）或 `state["grpc_context"].invocation_metadata()`（gRPC metadata，字符串键，字符串或 UTF-8 字节值）提取 W3C 上下文。两者都不存在时开始新的 Trace。Trace 请求头不会写入 Span 属性。 |
+| 流 | 对 `SendStreamingMessage` 与 `SubscribeToTask`，包装器为每个事件创建一个 `${operation}-event` 子 Span，并在流结束、出错或提前关闭时创建一个 `${operation}-end` 子 Span。每个事件 Span 在事件被 `yield` 之前记录。消费者提前关闭时，包装器只关闭一次底层迭代器，记录结束子 Span 与客户端指标，主 Span 和结束 Span 保持成功状态。 |
+| 错误与取消 | `asyncio.CancelledError` 不算失败。其他异常会把 `error.type` 设为异常类名并将主 Span 标记为错误。失败的流还会在 `-end` 子 Span 上写入 `error.type` 和错误状态。客户端耗时指标的失败维度同样包含 `error.type`。 |
+| 客户端指标 | 客户端包装器为每个被观测操作记录 `gen_ai.client.operation.duration`，为流式操作额外记录 `gen_ai.agent.a2a.streaming.duration`，并以包装器主 Span 作为 exemplar 上下文。服务端包装器不记录耗时指标。 |
+| 回调 | `attribute_provider` 在包装器主 Span 启动前调用（此时当前 Span 是环境上下文，不是新主 Span）。`response_observer` 在成功的 unary 调用后接收包装器主 Span，在每个流事件时接收 `-event` 子 Span，在流结束时接收 `-end` 子 Span 与最后一个事件；失败的 unary 调用不调用。回调异常会被记录并忽略；不要结束或关闭传给 observer 的 Span。 |
+| SDK 禁用 | OpenAN SDK 禁用时，包装器透传调用与流，不创建 Span、指标或传播变更，也不调用回调。`A2A_OTEL_PLUGIN_ENABLED` 只控制官方插件路径，不会禁用包装器。 |
+
+`OpenanA2ATransport.close()` 委托给底层传输。包装器实现 `a2a-sdk` 1.4.1 的 `ClientTransport` 与 `RequestHandler` 接口；未来 `a2a-sdk` 为这些接口新增的方法需要先更新包装器才能被观测。
+
 ## Java 对照
 
 | Java SDK 组件 | Python A2A 适配包对应实现 |
 |---|---|
-| `ObservedClientTransport` | 官方 OTel 插件创建客户端 Span、注入和提取 W3C 上下文并持有其生命周期；增强插件补充 OpenAN 属性、流子 Span 和客户端耗时指标。没有单独的观测客户端传输包装。 |
-| `ObservedRequestHandler` / `ServerPublisher` | 官方 OTel 插件创建服务端 Span，增强插件补充 OpenAN 属性与流子 Span。已有 HTTP 或 gRPC 传输层 `SERVER` Span 时，官方插件以 `is_owned=False` 复用它，不创建重复 Span。 |
-| Java A2A 增强器 | 复用官方插件的基础 Span，补充 OpenAN 协议属性、`-event`/`-end` 子 Span 和客户端指标。增强插件不创建自己的基础 Span。 |
-| `ObservedHttpHandler` | 无需单独的 Python 包装。官方插件统一覆盖 `DefaultRequestHandlerV2` 路径，包括 HTTP 和 gRPC 传输层服务端 Span。 |
+| `ObservedClientTransport` | 插件路径中，官方 OTel 插件创建客户端 Span、注入和提取 W3C 上下文并持有其生命周期；增强插件补充 OpenAN 属性、流子 Span 和客户端耗时指标。对自定义传输，`OpenanA2ATransport` 持有主 Span 并输出相同的 OpenAN 遥测。 |
+| `ObservedRequestHandler` / `ServerPublisher` | 插件路径中，官方 OTel 插件创建服务端 Span，增强插件补充 OpenAN 属性与流子 Span。已有 HTTP 或 gRPC 传输层 `SERVER` Span 时，官方插件以 `is_owned=False` 复用它，不创建重复 Span。对自定义请求处理器，`OpenanA2ARequestHandler` 持有服务端 Span，并以当前 Span 或提取的上下文作为父级。 |
+| Java A2A 增强器 | 插件路径复用官方插件的基础 Span，补充 OpenAN 协议属性、`-event`/`-end` 子 Span 和客户端指标。包装器路径为官方插件无法看到的自定义实现创建自己的主 Span。 |
+| `ObservedHttpHandler` | 不提供针对 JDK `HttpServer` 的单独 Python 包装。官方插件覆盖 `DefaultRequestHandlerV2`，`OpenanA2ARequestHandler` 覆盖自定义请求处理器，包括以 HTTP 或 gRPC 传输层服务端 Span 作为父级的情况。 |
 
 本适配包不提供与 Java Log4j2 日志桥对应的 Python 能力；它只增加 Trace 与 Metric。
 
@@ -281,12 +314,12 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 
 - 官方插件为实验性。请只在锁定范围内升级 `a2a-sdk`，并重新验证集成行为；未来版本可能改变插件 API 或其属性。
 - 增强插件通过公开属性 `a2a.method.name` 和录制中 Span 的 kind 识别官方主 Span。如果官方插件改名或不再写入该属性，增强会安全地变为 no-op；协议调用仍由官方插件正常完成。
-- 只有经过官方插件钩子路径的调用才会被增强。绕过官方已注册插件的自定义 handler 或 transport 不会被自动观测，适配包也不会修改任意 A2A 代码。
-- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。本分支已将核心包版本对齐到 1.0.0，但本分支仅包含文档，不包含适配包源码或测试。
+- 只有经过官方插件钩子路径的调用才会被自动增强。绕过官方已注册插件的自定义 transport 或 handler，只有使用 `observe_a2a_transport` 或 `observe_a2a_request_handler` 包装后才会被观测；适配包不会修改任意 A2A 代码。
+- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。
 - 不要在组合管理器之外再注册第二个官方 `OpenTelemetryPlugin`，也不要同时启用 legacy A2A tracing。官方插件在构造时会关闭 legacy tracing。
 - 映射有意忽略消息正文、artifact 内容、推送通知 URL 与 token 以及认证请求头。应用回调会接收原始协议请求和响应载荷，需自行妥善处理这些数据。
 
-适配包代码分支在 `a2a/tests` 下有 52 个测试，其核心测试套件有 99 个测试。适配包测试使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型，以及内存 OpenTelemetry Exporter。这些测试套件不在本分支（仅文档）中，因此未在此处运行。与代码分支合并后，可使用以下命令运行：
+`a2a/tests` 下的适配包测试使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型，以及内存 OpenTelemetry Exporter。可使用以下命令运行：
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'

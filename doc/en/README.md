@@ -2,7 +2,7 @@
 
 [简体中文](../zh/README.md)
 
-The Python package ports the Java core SDK behavior and public equivalents; Java-only adapter modules are not included. These documents describe the current source branch and the final merged behavior of the Python SDK.
+The Python package ports the Java core SDK behavior and public equivalents; Java-only adapter modules are not included. These documents describe the Python SDK behavior.
 
 1. [Development guide](development-guide.md): package layout, startup, signal recording, context, testing, and contribution workflow.
 2. [Configuration guide](configuration.md): code and environment configuration, precedence, TLS, batch/timeout limits, runtime updates, and diagnostics.
@@ -11,6 +11,6 @@ The Python package ports the Java core SDK behavior and public equivalents; Java
 5. [OTel mapping](otel-mapping.md): how SDK inputs map to spans, metrics, logs, resource, instrumentation scope, and exemplars.
 6. [Durable tasks and webhooks](durable-task-context.md): `TaskTraceContext`, carrier storage, callback restoration, and host responsibilities.
 7. [Operations and troubleshooting](operations.md): flush/close/update behavior, failure counts, timeouts, certificates, Collector checks, and instance identity.
-8. [A2A integration](a2a-integration.md): optional adapter built on the official experimental A2A OpenTelemetry plugin; installation, registration, recorded telemetry, attribute mapping, callbacks, disabling, and limitations.
+8. [A2A integration](a2a-integration.md): optional adapter with the official experimental A2A OpenTelemetry plugin path and standalone custom transport/request handler wrappers; installation, registration, recorded telemetry, attribute mapping, callbacks, disabling, and limitations.
 
 For the project overview and quick start, see the [README](../../README.md).
