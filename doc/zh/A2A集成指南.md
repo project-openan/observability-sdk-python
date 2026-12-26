@@ -39,7 +39,7 @@ $env:PYTHONPATH = 'a2a/src'
 PYTHONPATH=a2a/src python your_app.py
 ```
 
-适配包尚未作为独立包发布到 PyPI，因此本版本的安装方式不支持 `pip install openan-observability-sdk-a2a`。`a2a/` 源码和测试位于适配包代码分支；本分支仅包含文档，不包含这些文件。
+适配包尚未作为独立包发布到 PyPI，因此本版本的安装方式不支持 `pip install openan-observability-sdk-a2a`。`a2a/` 源码和测试位于仓库内。
 
 ## 注册组合插件
 
@@ -282,11 +282,11 @@ unary 操作不会产生 `-event` 或 `-end` 子 Span。响应为最终响应时
 - 官方插件为实验性。请只在锁定范围内升级 `a2a-sdk`，并重新验证集成行为；未来版本可能改变插件 API 或其属性。
 - 增强插件通过公开属性 `a2a.method.name` 和录制中 Span 的 kind 识别官方主 Span。如果官方插件改名或不再写入该属性，增强会安全地变为 no-op；协议调用仍由官方插件正常完成。
 - 只有经过官方插件钩子路径的调用才会被增强。绕过官方已注册插件的自定义 handler 或 transport 不会被自动观测，适配包也不会修改任意 A2A 代码。
-- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。本分支已将核心包版本对齐到 1.0.0，但本分支仅包含文档，不包含适配包源码或测试。
+- 适配包要求核心 `openan-observability-sdk>=1.0.0,<2`，并使用其 A2A Span 辅助接口和信号定义。
 - 不要在组合管理器之外再注册第二个官方 `OpenTelemetryPlugin`，也不要同时启用 legacy A2A tracing。官方插件在构造时会关闭 legacy tracing。
 - 映射有意忽略消息正文、artifact 内容、推送通知 URL 与 token 以及认证请求头。应用回调会接收原始协议请求和响应载荷，需自行妥善处理这些数据。
 
-适配包代码分支在 `a2a/tests` 下有 52 个测试，其核心测试套件有 99 个测试。适配包测试使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型，以及内存 OpenTelemetry Exporter。这些测试套件不在本分支（仅文档）中，因此未在此处运行。与代码分支合并后，可使用以下命令运行：
+适配包在 `a2a/tests` 下有 52 个测试，核心测试套件有 100 个测试。适配包测试使用已安装的 `a2a-sdk` 1.4.1 插件与 proto 类型，以及内存 OpenTelemetry Exporter。可使用以下命令运行：
 
 ```powershell
 $env:PYTHONPATH = 'a2a/src'

@@ -79,4 +79,4 @@ TraceContextPropagation.wrap(parent, handle)()
 
 ## 验证边界
 
-Python 测试使用内存/伪 Exporter 和线程，检查捕获、Header 过滤、校验以及跨线程恢复；不验证真实数据库、Webhook 认证、任务重放、过期或幂等。真实宿主应测试同一 Trace 中的多个任务、并发重复回调、错误身份、过期和进程重启，然后在 Collector 检查父子关系。
+Python 测试使用内存/伪 Exporter、线程和真实 Python 子进程，检查捕获、Header 过滤、校验以及跨线程与跨进程恢复。子进程测试在全新的 Python 进程中恢复持久化载体，并验证子 Span 使用保存的远程父级。它们不验证真实数据库、Webhook 认证、任务重放、过期或幂等。真实宿主应测试同一 Trace 中的多个任务、并发重复回调、错误身份、过期以及真实进程重启后的持久化恢复，然后在 Collector 检查父子关系。

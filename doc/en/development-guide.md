@@ -116,7 +116,7 @@ The current A2A-T, agent, and workflow definition versions are all `1.0.0`. The 
 
 ## 7. Tests and verification
 
-The complete code branch's self-contained unittest suite contains 99 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. This docs-only branch does not contain the source or tests; run the commands after merging with the code branch. From the repository root:
+The self-contained unittest suite contains 100 tests and uses in-memory OpenTelemetry exporters and fake exporters; it does not require a Collector, network access, or long waits. The `TaskTraceContext` tests launch a real Python child process to verify restoration from persisted headers. From the repository root:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -124,7 +124,7 @@ The complete code branch's self-contained unittest suite contains 99 tests and u
 git diff --check
 ```
 
-The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
+The suite covers YAML loading and Java parity, signal names, traces/extension rules, metrics and dimensions, logs/redaction, config resolution and diagnostics, PEM/DER certificates and temporary-file cleanup, real OTLP HTTP exporter paths and headers, flush hard timeouts, exporter updates and close races, instance identity, trace propagation across threads and a separate Python process (including the wrap helpers), stream cancellation, and the `set_enabled` runtime gate. The tests do not establish end-to-end delivery to a real Collector or backend; see [operations](operations.md) for that verification boundary.
 
 ## 8. Commits and pull requests
 

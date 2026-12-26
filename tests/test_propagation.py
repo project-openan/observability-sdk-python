@@ -17,9 +17,13 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import threading
 import unittest
 from concurrent.futures import Executor, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from opentelemetry import baggage
@@ -27,7 +31,14 @@ from opentelemetry.context import attach, detach, get_current
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import get_current_span
+from opentelemetry.trace import (
+    NonRecordingSpan,
+    SpanContext,
+    TraceFlags,
+    TraceState,
+    get_current_span,
+    set_span_in_context,
+)
 
 from openan_observability_sdk import TaskTraceContext, TraceContextPropagation
 
@@ -397,6 +408,31 @@ class TraceContextPropagationTest(unittest.TestCase):
 
 
 class TaskTraceContextTest(unittest.TestCase):
+    def _run_child_process(self, payload: dict[str, Any]) -> dict[str, Any]:
+        script = Path(__file__).parent / "fixtures" / "task_trace_context_child.py"
+        try:
+            completed = subprocess.run(
+                [sys.executable, str(script)],
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("child process did not finish within 30 seconds")
+        if completed.returncode != 0:
+            self.fail(
+                f"child process failed with exit code {completed.returncode}\n"
+                f"stdout: {completed.stdout}\nstderr: {completed.stderr}"
+            )
+        try:
+            return json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            self.fail(
+                f"child process did not return JSON\nstdout: {completed.stdout}\nstderr: {completed.stderr}"
+            )
+
     def test_capture_headers_are_minimal_frozen_and_restore_remote(self):
         with _TraceRecorder() as telemetry:
             self.assertIsNone(TaskTraceContext.capture())
@@ -483,6 +519,76 @@ class TaskTraceContextTest(unittest.TestCase):
             self.assertEqual(2, len(spans))
             child = next(span for span in spans if span.parent and span.parent.span_id == parent_context.span_id)
             self.assertEqual(parent_context.trace_id, child.context.trace_id)
+
+    def test_restore_in_separate_python_process_creates_child_of_saved_span(self):
+        parent = SpanContext(
+            trace_id=int("0123456789abcdef0123456789abcdef", 16),
+            span_id=int("0123456789abcdef", 16),
+            is_remote=True,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+            trace_state=TraceState.from_header(["vendor=value"]),
+        )
+        token = attach(set_span_in_context(NonRecordingSpan(parent)))
+        try:
+            saved = TaskTraceContext.capture()
+            self.assertIsNotNone(saved)
+            expected_headers = {
+                "traceparent": TRACEPARENT,
+                "tracestate": "vendor=value",
+            }
+            self.assertEqual(expected_headers, dict(saved.headers))
+            persisted = {
+                **saved.headers,
+                "baggage": "task.secret=hidden",
+                "authorization": "Bearer synthetic-secret",
+                "task_id": "task-123",
+            }
+            output = self._run_child_process(persisted)
+        finally:
+            detach(token)
+
+        self.assertFalse(get_current_span().get_span_context().is_valid)
+        self.assertFalse(output["initial_active"])
+        self.assertEqual(["traceparent", "tracestate"], output["header_keys"])
+        self.assertEqual(expected_headers, output["headers"])
+        self.assertEqual(
+            {
+                "trace_id": "0123456789abcdef0123456789abcdef",
+                "span_id": "0123456789abcdef",
+                "trace_flags": 1,
+                "is_remote": True,
+                "trace_state_vendor": "value",
+            },
+            output["remote"],
+        )
+        self.assertEqual(
+            {"trace_id": "0123456789abcdef0123456789abcdef", "span_id": "0123456789abcdef"},
+            output["restored_active_span"],
+        )
+        self.assertNotEqual(output["worker_span"]["trace_id"], output["remote"]["trace_id"])
+        self.assertEqual(output["worker_span"], output["active_before"])
+        self.assertEqual(output["worker_span"], output["active_after_restore"])
+        self.assertEqual(output["worker_span"], output["active_after"])
+        self.assertNotEqual(output["worker_span"]["span_id"], output["child_span"]["span_id"])
+        self.assertNotEqual(output["child_span"]["span_id"], output["wrapped_span"]["span_id"])
+        self.assertEqual(3, len(output["spans"]))
+        spans_by_name = {span["name"]: span for span in output["spans"]}
+        self.assertEqual(
+            {
+                "trace_id": output["worker_span"]["trace_id"],
+                "parent_span_id": None,
+                "parent_trace_id": None,
+            },
+            {
+                "trace_id": spans_by_name["worker-span"]["trace_id"],
+                "parent_span_id": spans_by_name["worker-span"]["parent_span_id"],
+                "parent_trace_id": spans_by_name["worker-span"]["parent_trace_id"],
+            },
+        )
+        for name in ("remote-child", "wrapped-child"):
+            self.assertEqual("0123456789abcdef0123456789abcdef", spans_by_name[name]["trace_id"])
+            self.assertEqual("0123456789abcdef", spans_by_name[name]["parent_span_id"])
+            self.assertEqual("0123456789abcdef0123456789abcdef", spans_by_name[name]["parent_trace_id"])
 
 
 if __name__ == "__main__":
