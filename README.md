@@ -19,7 +19,7 @@ Application code ──> OpenAN SDK ──> OpenTelemetry SDK ──OTLP──> 
 | Workflow | Workflow and step spans | Workflow and step duration/count | `workflow` and `step` events |
 | Agent | Agent substep spans | Substep duration/count and token usage | `agent.lcm` and `substep` events |
 
-Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java-only adapter modules (`observability-sdk-a2a-java` and `observability-sdk-log4j2`) are not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version).
+Signal definitions are bundled in [`src/openan_observability_sdk/config/`](src/openan_observability_sdk/config/). The current A2A-T, agent, and workflow definitions are version `1.0.0`, aligned with the Java core SDK v1.0.0. This package ports the Java core behavior and public equivalents; the Java Log4j2 appender is replaced by the standard-library [`OpenanLoggingHandler`](#standard-library-logging-handler), and the Java-only A2A adapter module (`observability-sdk-a2a-java`) is not included. All duration metrics are recorded in **seconds** (the YAML unit is `s`). The tracer, meter, and logger use instrumentation scope `a2at.observability` (no scope version).
 
 See the [documentation index](doc/en/README.md) for all guides: [API reference](doc/en/api-reference.md), [configuration](doc/en/configuration.md), [signal catalog](doc/en/signal-catalog.md), [OTel mapping](doc/en/otel-mapping.md), [operations](doc/en/operations.md), [durable tasks](doc/en/durable-task-context.md), [A2A integration](doc/en/a2a-integration.md), and [development guide](doc/en/development-guide.md).
 
@@ -139,7 +139,7 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 ## Optional A2A adapter
 
-The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests are not present on this documentation-only branch.
+The optional in-repository package `openan-observability-sdk-a2a` builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it. It adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2`. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, and limitations. The adapter sources and tests live under `a2a/` in this repository.
 
 ## Trace context propagation
 
@@ -167,6 +167,51 @@ with ObservabilitySdk.start() as sdk:
 ```
 
 `TaskTraceContext.from_headers(mapping)` ignores every field except `traceparent`/`tracestate`, validates the span context, and returns `None` when no valid context exists. `saved.headers` is a read-only mapping.
+
+Runnable propagation example: [`examples/trace_context.py`](examples/trace_context.py) injects W3C headers on a client span, then starts a server span from an extracted context. See [`examples/task_t_http.py`](examples/task_t_http.py) for propagation over a real HTTP request.
+
+## Standard-library logging handler
+
+`OpenanLoggingHandler` is a standard `logging.Handler` that exports Python log records through the SDK; it adds no runtime dependency and mirrors the Java Log4j2 appender. Attach it to a dedicated logger, or to the root logger when every record should be considered. With `marker` set, only opted-in records are exported:
+
+```python
+import logging
+
+from openan_observability_sdk import (
+    OPENAN_MARKER_ATTRIBUTE,
+    ObservabilitySdk,
+    OpenanLoggingHandler,
+)
+
+with ObservabilitySdk.start() as sdk:
+    handler = OpenanLoggingHandler(
+        sdk.observe(), event_name="app.audit", marker="audit", general=True
+    )
+    logger = logging.getLogger("diagnosis-agent")
+    logger.addHandler(handler)
+    try:
+        logger.info(
+            "task accepted: %s",
+            "t-1",
+            extra={OPENAN_MARKER_ATTRIBUTE: "audit", "task.object": "t-1"},
+        )
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+        sdk.flush()
+```
+
+Runnable example: [`examples/logging_handler.py`](examples/logging_handler.py) shows structured and general handlers, marker filtering, and trace correlation through `traceId`/`spanId` extras.
+
+Framework recipes: [`examples/dictconfig_logging.py`](examples/dictconfig_logging.py) configures handlers through `logging.config.dictConfig`, and [`examples/uvicorn_logging.py`](examples/uvicorn_logging.py) configures uvicorn and an application logger before starting the server with `log_config=None` (it requires the optional `uvicorn` package). Both detach and close the OpenAN handlers before flushing the SDK.
+
+- `event_name` is required. `general=False` (the default) emits a structured log through `observe.log(event_name, ...)`; its attributes must satisfy the bundled definition for that event (for example, `message` requires `extension.name` and `task.type`, and message attributes are exported under `gen_ai.agent.a2at.*`). `general=True` emits a general log through `observe.log_record(...)` with `event_name`, the record creation time as the timestamp, and `exc_info[1]` as the exception (so only `exception.type`/`exception.message` are exported, never a traceback).
+- `marker=None` exports every record that reaches the handler; attaching the handler is then the opt-in. With a marker string, a record is exported only when `extra={"openan_marker": ...}` (`OPENAN_MARKER_ATTRIBUTE`) equals the marker or is a list/tuple/set/frozenset containing it. The marker never becomes a log attribute.
+- LogRecord extras are the non-standard fields of `record.__dict__` (including dotted names such as `task.object`); the static `attributes` mapping is applied first and record extras override matching keys. Standard fields (`msg`, `args`, `levelname`, `name`, `pathname`, `lineno`, `exc_info`, `exc_text`, `stack_info`, `created`, `message`, `asctime`, and the other standard `LogRecord` attributes) and `openan_marker` are never exported.
+- Severity is derived from `levelno`: `>= CRITICAL` → `FATAL`, `>= ERROR` → `ERROR`, `>= WARNING` → `WARN`, `>= INFO` → `INFO`, `>= DEBUG` → `DEBUG`, anything lower → `TRACE`. Custom levels therefore follow the same thresholds, and the handler's own level can be used to filter records before export.
+- `traceId` and `spanId` extras are removed from the attributes. When both are non-zero W3C hex values (32 and 16 characters), they become a remote sampled parent context. General mode keeps a valid current span and falls back to that remote context otherwise; structured mode prefers the remote context over the current one, matching the Java appender.
+- Export failures go through `Handler.handleError` and honor `logging.raiseExceptions`; they never propagate to the application's logging call. A closed SDK drops records without raising.
+- `handler.close()` closes only the handler; it does not flush or close the SDK. At shutdown, remove the handler from its loggers and close it first, then call `sdk.flush()`/`sdk.close()`, so records emitted during SDK teardown are not captured.
 
 ## OTLP configuration
 
