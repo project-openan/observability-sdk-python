@@ -22,6 +22,7 @@ import inspect
 import logging
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -354,33 +355,38 @@ class ObservabilitySdk:
         change. The current providers are drained with their normal
         ``force_flush`` semantics; earlier export failures and the ``flush``
         timeout do not reject an update. Returns False instead of raising for
-        rejected or failed updates.
+        rejected or failed updates; each rejection is logged as
+        ``Observation exporter update failed reason=<REASON>`` followed by an
+        optional detail that never contains option values.
         """
 
-        if config is None:
-            return False
+        if not isinstance(config, SdkConfig):
+            return self._reject_update("INVALID_CONFIG", 'the update must be an "SdkConfig"')
         with self._state_lock:
-            if self._closed or self._reconfiguring:
-                return False
+            if self._closed:
+                return self._reject_update("SDK_CLOSED")
+            if self._reconfiguring:
+                return self._reject_update("UPDATE_IN_PROGRESS")
             self._reconfiguring = True
         replacement_config: ResolvedSdkConfig | None = None
         installed = False
         try:
             try:
                 replacement_config = config.resolve()
-            except Exception:
-                _LOG.warning("Observation exporter update rejected")
-                return False
-            if not _same_provider_settings(self._provider_config, replacement_config):
-                return False
+            except Exception as error:
+                return self._reject_update("INVALID_CONFIG", _diagnostic_message(error))
+            changed = _changed_provider_settings(self._provider_config, replacement_config)
+            if changed:
+                return self._reject_update(
+                    "PROVIDER_SETTINGS_CHANGED", "changed=" + ",".join(changed)
+                )
             try:
                 replacement = _build_exporters(replacement_config)
-            except Exception:
-                _LOG.warning("Observation exporter update rejected")
-                return False
+            except Exception as error:
+                return self._reject_update("EXPORTER_INIT_FAILED", _diagnostic_message(error))
             if not self._drain_providers():
                 _shutdown_exporters(replacement)
-                return False
+                return self._reject_update("FLUSH_FAILED")
             retired: list[bool] = []
             previous_config = self._config
             with self._state_lock:
@@ -392,14 +398,26 @@ class ObservabilitySdk:
                     installed = True
             if not installed:
                 _shutdown_exporters(replacement)
-                return False
+                return self._reject_update("SDK_CLOSED")
             _discard_temporary_certificate(previous_config)
+            if not all(retired):
+                self._reject_update("EXPORTER_SHUTDOWN_FAILED")
             return all(retired)
         finally:
             if replacement_config is not None and not installed:
                 _discard_temporary_certificate(replacement_config)
             with self._state_lock:
                 self._reconfiguring = False
+
+    @staticmethod
+    def _reject_update(reason: str, detail: str | None = None) -> bool:
+        """Reports a failed exporter update with a fixed reason and an optional detail."""
+
+        message = f"Observation exporter update failed reason={reason}"
+        if detail:
+            message += f" {detail}"
+        _LOG.warning(message)
+        return False
 
     def close(self) -> None:
         """Close providers and release exporter resources. Repeated calls are safe."""
@@ -506,16 +524,35 @@ def _sdk_version() -> str:
     return version if isinstance(version, str) and version else "unknown"
 
 
-def _same_provider_settings(left: ResolvedSdkConfig, right: ResolvedSdkConfig) -> bool:
-    return (
-        left.service_name == right.service_name
-        and left.metric_interval == right.metric_interval
-        and left.histogram_aggregation == right.histogram_aggregation
-        and left.capture_a2a_payloads == right.capture_a2a_payloads
-        and left.redact_sensitive_data == right.redact_sensitive_data
-        and left.span_batch == right.span_batch
-        and left.log_batch == right.log_batch
-    )
+def _changed_provider_settings(left: ResolvedSdkConfig, right: ResolvedSdkConfig) -> list[str]:
+    """Lists the provider-fixed options that differ between two resolved configs."""
+
+    changed = []
+    for option in (
+        "service_name",
+        "metric_interval",
+        "histogram_aggregation",
+        "capture_a2a_payloads",
+        "redact_sensitive_data",
+    ):
+        if getattr(left, option) != getattr(right, option):
+            changed.append(option)
+    for batch in ("span_batch", "log_batch"):
+        left_batch = getattr(left, batch)
+        right_batch = getattr(right, batch)
+        for field in ("max_queue_size", "max_export_batch_size", "schedule_delay", "export_timeout"):
+            if getattr(left_batch, field) != getattr(right_batch, field):
+                changed.append(f"{batch}.{field}")
+    return changed
+
+
+def _diagnostic_message(error: BaseException) -> str:
+    """Describes an exception for diagnostics; control characters are masked and long text is cut."""
+
+    text = re.sub(r"[\x00-\x1f\x7f]", "? ", f"{type(error).__name__}: {error}").strip()
+    if len(text) > 200:
+        text = text[:199] + "…"
+    return text
 
 
 def _build_exporters(config: ResolvedSdkConfig) -> tuple[SpanExporter, MetricExporter, LogRecordExporter]:

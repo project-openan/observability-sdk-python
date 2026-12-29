@@ -242,7 +242,8 @@ class ExporterWiringTest(unittest.TestCase):
         for protocol in ("http", "http/json", "grpc/protobuf"):
             with self.subTest(protocol=protocol):
                 with self.assertRaisesRegex(
-                    ValueError, "Invalid OTEL_EXPORTER_OTLP_PROTOCOL"
+                    ValueError,
+                    'Invalid OTLP protocol \\(option "protocol"\\): expected "grpc" or "http/protobuf"',
                 ):
                     self._resolved(protocol=protocol, endpoint="http://collector:4318")
 

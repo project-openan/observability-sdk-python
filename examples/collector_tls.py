@@ -89,7 +89,11 @@ def main() -> int:
                     "workflow",
                     LogSeverity.INFO,
                     "collector TLS example",
-                    {"workflow.id": "example", "workflow.status": "completed"},
+                    {
+                        "workflow.id": "example",
+                        "workflow.type": "demo",
+                        "workflow.status": "completed",
+                    },
                     span=span,
                 )
                 observe.metric(

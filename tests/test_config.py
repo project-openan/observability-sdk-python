@@ -151,7 +151,11 @@ class ConfigResolutionTest(unittest.TestCase):
                     SdkConfig(
                         endpoint="https://localhost:4317", trusted_certificate=explicit
                     ).resolve({})
-                self.assertEqual("Invalid OTEL_EXPORTER_OTLP_CERTIFICATE", str(caught.exception))
+                self.assertEqual(
+                    'Invalid OTLP trusted certificate (option "trusted_certificate"): '
+                    "cannot read the configured file",
+                    str(caught.exception),
+                )
 
     def test_endpoint_validation_and_origin(self):
         resolved = SdkConfig(endpoint="https://collector.example:4318/private-secret/").resolve({})
@@ -174,21 +178,56 @@ class ConfigResolutionTest(unittest.TestCase):
                     SdkConfig(endpoint=endpoint).resolve({})
         with self.assertRaises(ValueError) as caught:
             SdkConfig(endpoint="http://user:pass@localhost:4317").resolve({})
-        self.assertNotIn("user", str(caught.exception))
-        self.assertNotIn("pass", str(caught.exception))
+        self.assertEqual(
+            'Invalid OTLP endpoint (option "endpoint"): user information is not allowed; '
+            "pass credentials through headers",
+            str(caught.exception),
+        )
+        self.assertNotIn("user:pass", str(caught.exception))
+        self.assertNotIn("@localhost", str(caught.exception))
+        for endpoint, detail in (
+            ("ftp://localhost:4317", "it must be an absolute http:// or https:// URL"),
+            ("http://localhost:badport", "it must be an absolute http:// or https:// URL"),
+            ("http://localhost:4317?x=1", "query strings and fragments are not supported"),
+        ):
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(ValueError) as caught:
+                    SdkConfig().resolve({"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint})
+                self.assertEqual(
+                    f"Invalid OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT): {detail}",
+                    str(caught.exception),
+                )
+                self.assertNotIn("localhost", str(caught.exception))
 
     def test_protocol_service_and_duration_validation(self):
         with self.assertRaises(ValueError) as caught:
             SdkConfig().resolve({"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json"})
-        self.assertEqual("Invalid OTEL_EXPORTER_OTLP_PROTOCOL", str(caught.exception))
+        self.assertEqual(
+            'Invalid OTLP protocol (OTEL_EXPORTER_OTLP_PROTOCOL): expected "grpc" or "http/protobuf", '
+            'got "http/json"',
+            str(caught.exception),
+        )
+        with self.assertRaises(ValueError) as caught:
+            SdkConfig(protocol=123).resolve({})  # type: ignore[arg-type]
+        self.assertEqual(
+            'Invalid OTLP protocol (option "protocol"): expected "grpc" or "http/protobuf", got 123',
+            str(caught.exception),
+        )
         self.assertEqual("http/protobuf", SdkConfig(protocol="HTTP/PROTOBUF").resolve({}).protocol)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             SdkConfig(service_name="  ").resolve({})
+        self.assertEqual(
+            'Invalid service name (option "service_name"): it must not be empty or whitespace',
+            str(caught.exception),
+        )
         with self.assertRaises(ValueError):
             SdkConfig().resolve({"OTEL_METRIC_EXPORT_INTERVAL": "not-a-number"})
         with self.assertRaises(ValueError) as caught:
             SdkConfig().resolve({"OTEL_METRIC_EXPORT_INTERVAL": "0"})
-        self.assertEqual("Invalid OTEL_METRIC_EXPORT_INTERVAL", str(caught.exception))
+        self.assertEqual(
+            "Invalid OTEL_METRIC_EXPORT_INTERVAL: it must be at least one millisecond",
+            str(caught.exception),
+        )
         with self.assertRaises(ValueError):
             SdkConfig().resolve({"OTEL_METRIC_EXPORT_INTERVAL": "-100"})
         with self.assertRaises(ValueError):
@@ -197,20 +236,55 @@ class ConfigResolutionTest(unittest.TestCase):
             SdkConfig().resolve({"OTEL_EXPORTER_OTLP_TIMEOUT": "not-a-number"})
         with self.assertRaises(ValueError) as caught:
             SdkConfig().resolve({"OTEL_EXPORTER_OTLP_TIMEOUT": "-1"})
-        self.assertEqual("Invalid OTLP export timeout", str(caught.exception))
+        self.assertEqual(
+            "Invalid OTEL_EXPORTER_OTLP_TIMEOUT: it must not be negative", str(caught.exception)
+        )
+        with self.assertRaises(ValueError) as caught:
+            SdkConfig().resolve({"OTEL_EXPORTER_OTLP_TIMEOUT": "later"})
+        self.assertEqual(
+            'Invalid OTEL_EXPORTER_OTLP_TIMEOUT: expected a whole number of milliseconds, got "later"',
+            str(caught.exception),
+        )
         with self.assertRaises(ValueError):
             SdkConfig(metric_interval=0.0005).resolve({})
+        with self.assertRaises(ValueError) as caught:
+            SdkConfig(metric_interval=0.0005).resolve({})
+        self.assertEqual(
+            'Invalid metric export interval (option "metric_interval"): must be at least one millisecond',
+            str(caught.exception),
+        )
         self.assertEqual(0.001, SdkConfig(metric_interval=0.001).resolve({}).metric_interval)
         with self.assertRaises(ValueError):
             SdkConfig(metric_interval=0).resolve({})
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             SdkConfig(export_timeout=-1).resolve({})
-        with self.assertRaises(ValueError):
+        self.assertEqual(
+            'Invalid export timeout (option "export_timeout"): must be finite and non-negative',
+            str(caught.exception),
+        )
+        with self.assertRaises(ValueError) as caught:
             SdkConfig(export_timeout=0.0005).resolve({})
+        self.assertEqual(
+            'Invalid export timeout (option "export_timeout"): must be at least one millisecond',
+            str(caught.exception),
+        )
+        with self.assertRaises(ValueError) as caught:
+            SdkConfig(export_timeout="soon").resolve({})  # type: ignore[arg-type]
+        self.assertEqual(
+            'Invalid export timeout (option "export_timeout"): expected a number of seconds, got "soon"',
+            str(caught.exception),
+        )
         with self.assertRaises(ValueError):
             SdkConfig(export_timeout=float("nan")).resolve({})
         with self.assertRaises(ValueError):
             SdkConfig(metric_interval=float("inf")).resolve({})
+        with self.assertRaises(ValueError) as caught:
+            BatchConfig(schedule_delay="5")
+        self.assertEqual(
+            'Invalid BatchConfig.schedule_delay (option "BatchConfig.schedule_delay"): '
+            'expected a number of seconds, got "5"',
+            str(caught.exception),
+        )
 
     def test_zero_export_timeout_is_allowed_from_builder_and_environment(self):
         self.assertEqual(0.0, SdkConfig(export_timeout=0).resolve({}).export_timeout)
@@ -225,7 +299,17 @@ class ConfigResolutionTest(unittest.TestCase):
         self.assertEqual({"x-test": "value", "authorization": "Bearer token"}, dict(resolved.headers))
         with self.assertRaises(ValueError) as caught:
             SdkConfig(headers={"Authorization": "first", "authorization": "second"}).resolve({})
-        self.assertEqual("Invalid OTLP request headers", str(caught.exception))
+        self.assertEqual(
+            'Invalid OTLP request headers (option "headers"): each header may appear once',
+            str(caught.exception),
+        )
+        with self.assertRaises(ValueError) as caught:
+            SdkConfig(headers="X-Test: value").resolve({})  # type: ignore[arg-type]
+        self.assertEqual(
+            'Invalid OTLP request headers (option "headers"): '
+            "expected a mapping of header names to string values",
+            str(caught.exception),
+        )
         for headers in (
             {"X Test": "value"}, {" X-Test": "value"}, {"X-Test": "value\nwith\nnewline"},
             {"X-Test": "value\r"}, {"X-Test": "value\0null"}, {"X-Test": "value\x7f"},
@@ -238,13 +322,20 @@ class ConfigResolutionTest(unittest.TestCase):
         self.assertEqual("value", SdkConfig(headers={"1st-header": "value"}).resolve({}).headers["1st-header"])
         with self.assertRaises(ValueError) as caught:
             SdkConfig().resolve({"OTEL_EXPORTER_OTLP_HEADERS": "=test-secret"})
-        self.assertEqual("Invalid OTEL_EXPORTER_OTLP_HEADERS", str(caught.exception))
+        self.assertEqual(
+            'Invalid OTEL_EXPORTER_OTLP_HEADERS: expected "key=value" pairs separated by commas, '
+            "with each key appearing once",
+            str(caught.exception),
+        )
         self.assertNotIn("test-secret", str(caught.exception))
         for raw in ("novalue", "x=a,x=b", "x=a%ZZ", "x=a%", "x=a,"):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError) as caught:
                     SdkConfig().resolve({"OTEL_EXPORTER_OTLP_HEADERS": raw})
-                self.assertEqual("Invalid OTEL_EXPORTER_OTLP_HEADERS", str(caught.exception))
+                self.assertTrue(
+                    str(caught.exception).startswith("Invalid OTEL_EXPORTER_OTLP_HEADERS: "),
+                    str(caught.exception),
+                )
                 self.assertNotIn("a%", str(caught.exception))
         resolved = SdkConfig(headers={"X-Explicit": "a+b%20c"}).resolve(
             {"OTEL_EXPORTER_OTLP_HEADERS": "invalid"}
@@ -268,11 +359,18 @@ class ConfigResolutionTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as caught:
                     SdkConfig(histogram_aggregation=value).resolve({})
                 self.assertEqual(
-                    "Invalid OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION",
+                    "Invalid OTLP histogram aggregation (option \"histogram_aggregation\"): "
+                    "expected one of explicit_bucket_histogram or base2_exponential_bucket_histogram, "
+                    + ('got "unknown"' if value == "unknown" else 'got ""' if value == "" else "got 1"),
                     str(caught.exception),
                 )
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as caught:
             SdkConfig().resolve({key: "unknown"})
+        self.assertEqual(
+            f"Invalid OTLP histogram aggregation ({key}): expected one of explicit_bucket_histogram or "
+            'base2_exponential_bucket_histogram, got "unknown"',
+            str(caught.exception),
+        )
 
     def test_capture_and_redaction_settings(self):
         resolved = SdkConfig(capture_a2a_payloads=False, redact_sensitive_data=True).resolve({})

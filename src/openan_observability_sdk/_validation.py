@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import re
+
 UNKNOWN_SIGNAL = "UNKNOWN_SIGNAL"
 INVALID_KIND = "INVALID_KIND"
 INVALID_ATTRIBUTE = "INVALID_ATTRIBUTE"
@@ -45,11 +47,46 @@ REASONS = frozenset(
 
 
 class ValidationFailure(ValueError):
-    """Internal rejection reason. Only the fixed reason may reach diagnostics."""
+    """Internal rejection reason with the identifier of the rejected attribute, when known.
 
-    def __init__(self, reason: str) -> None:
+    Only the fixed reason and the attribute identifier may reach diagnostics.
+    Caller-provided values are never attached.
+    """
+
+    def __init__(self, reason: str, attribute: str | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.attribute = attribute
+
+
+_IDENTIFIER_LIMIT = 128
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def identifier(value: object) -> str | None:
+    """Return a quoted, bounded identifier for diagnostics, or ``None``.
+
+    Only string identifiers are reported. Control characters are replaced and
+    the text is cut at 128 characters so no payload can travel through it.
+    """
+
+    if not isinstance(value, str):
+        return None
+    text = _CONTROL_CHARACTERS.sub("?", value)[:_IDENTIFIER_LIMIT]
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def detail(error: BaseException, name: object = None) -> str:
+    """Return the `` name="..." attribute="..."`` suffix for a rejection diagnostic."""
+
+    parts = []
+    quoted_name = identifier(name)
+    if quoted_name is not None:
+        parts.append(f" name={quoted_name}")
+    attribute = identifier(getattr(error, "attribute", None))
+    if attribute is not None:
+        parts.append(f" attribute={attribute}")
+    return "".join(parts)
 
 
 def reason_of(error: BaseException) -> str:

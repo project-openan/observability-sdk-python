@@ -9,7 +9,7 @@
 - Python 3.10 or later with the repository virtual environment and the package dependencies installed (including `PyYAML`).
 - A Docker daemon and the cached image `otel/opentelemetry-collector:0.139.0`, or another image passed with `--image`. The `file` exporter and the OTLP receivers are required. The authenticated mode uses the same image behind a local gateway; it does not need the contrib image.
 - OpenSSL. The script looks on `PATH`, in the Git for Windows directory (`C:\Program Files\Git\usr\bin\openssl.exe`), and in common Unix locations; use `--openssl <path>` to override.
-- For the A2A checks, `a2a-sdk[telemetry]` must be installed (for example `pip install -e a2a`). The script adds the repository's `src` and `a2a/src` directories to `sys.path`, so a local editable install of the adapter is not required.
+- For the A2A checks, `a2a-sdk[telemetry]` and `a2a-sdk[http-server]` must be installed (for example `pip install -e a2a` followed by `pip install "a2a-sdk[http-server]"`; the latter adds the Starlette and uvicorn packages used by the real HTTP server). The script adds the repository's `src` and `a2a/src` directories to `sys.path`, so a local editable install of the adapter is not required.
 - Only localhost and Docker are needed. No backend, external network service, or cloud credentials are involved.
 
 ## Commands

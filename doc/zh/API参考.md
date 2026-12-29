@@ -40,7 +40,7 @@ with ObservabilitySdk.start(SdkConfig(service_name="diagnosis-agent")) as sdk:
 
 `runtime_status()` 返回不可变快照，包含 `enabled`、`closed`、`reconfiguring`。`signal_definition_versions()` 返回随包 YAML 版本（`a2at`、`agent`、`workflow`，均为 `1.0.0`）。`diagnostic_summary()` 返回当前生效的非敏感导出配置，并附加 `sdkVersion`（来自 `importlib.metadata`，失败时为 `"unknown"`）和 Provider 固定来源字段；不包含 Header、路径或 TLS 材料。`export_failure_counts()` 返回按 `trace`、`metric`、`log` 统计的累计导出失败批次数；flush 或更新 Exporter 不会清零。上述返回值均为副本/只读映射。
 
-`update_exporters(config)` 解析替换配置、构建替换 Exporter，用当前 Provider 的 `force_flush()` 排空，然后在保留当前 Provider 和 Instrument 的情况下替换 Exporter。被拒绝或失败时以 `bool` 返回而不抛异常。只允许修改 endpoint、protocol、headers、export timeout 和 TLS。服务名、Metric 间隔、直方图聚合、payload/脱敏策略以及 Span/Log 批处理参数在运行中的 Provider 上固定；`enabled` 既不比较也不会被应用。它不调用 `flush()`，不会因历史导出失败而拒绝，也不会推进 flush 的失败上报基线。被拒绝、已关闭、正在重配置、配置非法、构建失败或 Provider flush 失败时返回 `False`；更新过程中 SDK 被关闭时，替换 Exporter 会被 shutdown 且不会安装；旧 Exporter shutdown 失败返回 `False`，但不回滚已安装的替换。旧配置和已丢弃替换配置的临时证书文件按 `SdkConfig` 说明清理。
+`update_exporters(config)` 解析替换配置、构建替换 Exporter，用当前 Provider 的 `force_flush()` 排空，然后在保留当前 Provider 和 Instrument 的情况下替换 Exporter。被拒绝或失败时以 `bool` 返回而不抛异常。只允许修改 endpoint、protocol、headers、export timeout 和 TLS。服务名、Metric 间隔、直方图聚合、payload/脱敏策略以及 Span/Log 批处理参数在运行中的 Provider 上固定；`enabled` 既不比较也不会被应用。它不调用 `flush()`，不会因历史导出失败而拒绝，也不会推进 flush 的失败上报基线。被拒绝、已关闭、正在重配置、配置非法、构建失败或 Provider flush 失败时返回 `False`，并在 `openan_observability_sdk` Logger 上输出 `Observation exporter update failed reason=<REASON>`（`SDK_CLOSED`、`UPDATE_IN_PROGRESS`、`INVALID_CONFIG`、`PROVIDER_SETTINGS_CHANGED`、`EXPORTER_INIT_FAILED`、`FLUSH_FAILED` 或 `EXPORTER_SHUTDOWN_FAILED`）；更新过程中 SDK 被关闭时，替换 Exporter 会被 shutdown 且不会安装；旧 Exporter shutdown 失败返回 `False`，但不回滚已安装的替换。旧配置和已丢弃替换配置的临时证书文件按 `SdkConfig` 说明清理。
 
 第三方埋点可通过 `get_tracer_provider()`、`get_meter_provider()`、`get_logger_provider()`、同名属性以及不可变的 `providers` 映射（`trace`、`metric`、`log`）访问低层 Provider；由 SDK 创建的 `observe()` 也提供相同 getter。Java 通过一个 `openTelemetry()` 对象暴露低层访问；Python 则分别暴露三个 Provider。
 
@@ -75,7 +75,7 @@ OpenTelemetry Python 批处理器会忽略 `export_timeout_millis`，因此 SDK 
 
 `service.instance.id` 遵循 Java 规则：`OTEL_RESOURCE_ATTRIBUTES` 中最后匹配项优先，值会 trim 并 URL 解码（保留 `+`）；空白、非法或超过 200 字符时回退为 UUID。三个 Provider 共用同一 Resource，`service.name` 始终使用配置的 `service_name`。`ObservabilitySdk.instance_id(attributes=None)` 暴露同样的解析规则；传入字符串时将其作为 `OTEL_RESOURCE_ATTRIBUTES` 内容。
 
-`SdkConfig.diagnostic_summary(environ=None)` 返回不可变的字符串值映射，包含 `endpointOrigin`（仅 scheme 与 authority）、`protocol`、`serviceName`、ISO-8601 格式的 `metricInterval` 和 `exportTimeout`、`histogramAggregation`、`histogramAggregationSource`、`captureA2aPayloads`、`redactSensitiveData` 以及 `*Source` 键（`builder`、`environment` 或 `default`）。不包含 Header、路径或 TLS 材料。
+`SdkConfig` 实例上的 `config.diagnostic_summary(environ=None)` 返回不可变的字符串值映射，包含 `endpointOrigin`（仅 scheme 与 authority）、`protocol`、`serviceName`、ISO-8601 格式的 `metricInterval` 和 `exportTimeout`、`histogramAggregation`、`histogramAggregationSource`、`captureA2aPayloads`、`redactSensitiveData` 以及 `*Source` 键（`builder`、`environment` 或 `default`）。不包含 Header、路径或 TLS 材料。非法设置会使 `SdkConfig.resolve()` 抛出 `ValueError`，格式见[配置错误](配置指南.md#配置错误)。
 
 ## `Observability`
 

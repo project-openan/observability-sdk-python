@@ -1,5 +1,7 @@
 # Business Metrics View
 
+[简体中文](../zh/业务指标视图.md) · [Signal catalog](signal-catalog.md) · [Operations](operations.md)
+
 This document organizes the raw observability signals recorded in the [Signal Catalog](signal-catalog.md) into business-readable metrics, structured along three dimensions: Workflow, A2A-T, and Agent execution. Only the **Workflow overview perspective** spans multiple runs and changes over time, so it needs a time axis; every other metric is scoped to a **single workflow run** (one `workflow.id`) and is a snapshot of that run without a time dimension.
 
 **Metric scope**: the business metrics of a single run are the numbers aggregated from its Trace — counts, durations, and token sums. **Attributes** such as the status / name / type / session / business domain / customer of the run, **details** such as the names and IDs of steps / substeps / messages, and **navigation entries** such as the event timeline and the run list serve the page header, filtering, and drill-down; they are not metrics, and their definitions are in the Signal Catalog.

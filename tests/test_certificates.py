@@ -137,10 +137,15 @@ class CertificateConfigTest(unittest.TestCase):
                 self.assertFalse(temporary.exists())
 
     def test_invalid_trusted_certificates_are_rejected(self):
-        for name, content in (
-            ("invalid.der", b"not a certificate"),
-            ("empty.der", b""),
-            ("broken.pem", b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"),
+        label = 'Invalid OTLP trusted certificate (option "trusted_certificate")'
+        for name, content, detail in (
+            ("invalid.der", b"not a certificate", "the file is not a usable PEM or DER certificate"),
+            ("empty.der", b"", "cannot read the configured file"),
+            (
+                "broken.pem",
+                b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+                "the file is not a usable PEM certificate",
+            ),
         ):
             path = self.root / name
             path.write_bytes(content)
@@ -149,7 +154,7 @@ class CertificateConfigTest(unittest.TestCase):
                     SdkConfig(
                         endpoint="https://localhost:4317", trusted_certificate=path
                     ).resolve({})
-                self.assertEqual("Invalid OTEL_EXPORTER_OTLP_CERTIFICATE", str(caught.exception))
+                self.assertEqual(f"{label}: {detail}", str(caught.exception))
 
     def test_client_certificate_and_key_remain_pem_only(self):
         resolved = SdkConfig(
@@ -165,13 +170,18 @@ class CertificateConfigTest(unittest.TestCase):
                 client_certificate=self.der_path,
                 client_private_key=self.key_path,
             ).resolve({})
-        self.assertEqual("Invalid OTLP client certificate", str(caught.exception))
+        self.assertEqual(
+            'Invalid OTLP client certificate (option "client_certificate"): '
+            "the file is not a usable PEM certificate",
+            str(caught.exception),
+        )
         with self.assertRaises(ValueError) as caught:
             SdkConfig(
                 endpoint="https://localhost:4317", client_certificate=self.pem_path
             ).resolve({})
         self.assertEqual(
-            "Client certificate and private key must be configured together",
+            'Invalid OTLP client certificate (option "client_certificate"): '
+            "client_certificate and client_private_key must be configured together",
             str(caught.exception),
         )
 

@@ -73,6 +73,25 @@ For OTLP/gRPC the endpoint is used as supplied. For OTLP/HTTP with protobuf, sup
 
 For mutual TLS, set both `client_certificate` and `client_private_key` to PEM files; DER client certificates are not accepted. Both must be configured together, the endpoint must use `https`, and the pair is validated during resolution. Certificate files are read when the configuration is resolved; replacing file contents later does not change a running SDK until a new start or a successful `update_exporters()`.
 
+### Generating test certificates
+
+`scripts/integration_smoke.py` generates throwaway certificates with OpenSSL for its TLS checks. The following commands reproduce them for a manual Collector setup. The CA must carry `keyUsage=keyCertSign,cRLSign`, otherwise the TLS stack rejects the certificates it signed, and the server certificate needs a `subjectAltName` that matches the endpoint host. Prefer `https://127.0.0.1:<port>` over `localhost`; on some machines the first Python connection to `localhost` stalls while the name is resolved.
+
+```powershell
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca-key.pem -out ca-cert.pem -days 2 -sha256 `
+  -subj "/CN=OpenAN Integration Smoke CA" `
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+"subjectAltName=DNS:localhost,IP:127.0.0.1`nextendedKeyUsage=serverAuth`nkeyUsage=digitalSignature,keyEncipherment" |
+  Set-Content -NoNewline server.ext
+openssl req -newkey rsa:2048 -nodes -keyout server-key.pem -out server.csr -subj "/CN=localhost"
+openssl x509 -req -in server.csr -CA ca-cert.pem -CAkey ca-key.pem -CAcreateserial -out server-cert.pem -days 2 -sha256 -extfile server.ext
+"extendedKeyUsage=clientAuth`nkeyUsage=digitalSignature,keyEncipherment" | Set-Content -NoNewline client.ext
+openssl req -newkey rsa:2048 -nodes -keyout client-key.pem -out client.csr -subj "/CN=openan-client"
+openssl x509 -req -in client.csr -CA ca-cert.pem -CAkey ca-key.pem -CAcreateserial -out client-cert.pem -days 2 -sha256 -extfile client.ext
+```
+
+Use `ca-cert.pem` as `trusted_certificate`, `server-cert.pem`/`server-key.pem` for the Collector's TLS receiver, and `client-cert.pem`/`client-key.pem` as `client_certificate`/`client_private_key`. [`examples/collector_tls.py`](../../examples/collector_tls.py) and the Collector configuration files [`examples/collector-tls.yaml`](../../examples/collector-tls.yaml) and [`examples/collector-auth-tls-config.yaml`](../../examples/collector-auth-tls-config.yaml) show the matching SDK and Collector settings.
+
 ## Batch processors, timeouts, and flush
 
 Durations in the Python API are seconds. OpenTelemetry environment duration variables remain milliseconds.
@@ -95,7 +114,11 @@ All three providers share one `Resource` whose `service.name` is the configured 
 
 The update returns a `bool` and does not raise for rejected or failed updates. It does not use `sdk.flush()`, is not rejected by historical export failures, and does not advance the flush failure-reporting baseline. A provider `force_flush()` failure rejects the update and shuts down the replacement exporters. If an old exporter fails during shutdown after the swap, the replacement stays installed and the method returns `False`; it does not roll back. See [operations](operations.md) for troubleshooting and failure counts.
 
-`SdkConfig.diagnostic_summary(environ=None)` returns an immutable string mapping with `endpointOrigin` (scheme and authority only), `protocol`, `serviceName`, `metricInterval` and `exportTimeout` as ISO-8601 durations, `histogramAggregation`, `histogramAggregationSource`, `captureA2aPayloads`, `redactSensitiveData`, and the `*Source` keys (`builder`, `environment`, or `default`). Headers, paths, and TLS material are omitted. `sdk.diagnostic_summary()` returns the active settings and sources, provider-fixed source fields, and `sdkVersion`. `sdk.runtime_status()` reports `enabled`, `closed`, and `reconfiguring`; these are local states, not Collector health.
+`config.diagnostic_summary(environ=None)` on an `SdkConfig` instance returns an immutable string mapping with `endpointOrigin` (scheme and authority only), `protocol`, `serviceName`, `metricInterval` and `exportTimeout` as ISO-8601 durations, `histogramAggregation`, `histogramAggregationSource`, `captureA2aPayloads`, `redactSensitiveData`, and the `*Source` keys (`builder`, `environment`, or `default`). Headers, paths, and TLS material are omitted. `sdk.diagnostic_summary()` returns the active settings and sources, provider-fixed source fields, and `sdkVersion`. `sdk.runtime_status()` reports `enabled`, `closed`, and `reconfiguring`; these are local states, not Collector health.
+
+## Configuration errors
+
+Invalid settings raise `ValueError` from `SdkConfig.resolve()`, and therefore from `ObservabilitySdk.start()`, before any exporter is built. The message has the form `Invalid <setting> (<source>): <reason>`, where `<source>` names the `SdkConfig` option (`option "export_timeout"`) or the environment variable (`OTEL_EXPORTER_OTLP_TIMEOUT`) that supplied the rejected value. The reason states what was expected or echoes the rejected non-secret value, for example `Invalid OTLP protocol (OTEL_EXPORTER_OTLP_PROTOCOL): expected "grpc" or "http/protobuf", got "grpcx"` or `Invalid export timeout (option "export_timeout"): must be finite and non-negative`. Header names and values, endpoint paths, and certificate contents are never echoed.
 
 ## Verify effective settings
 

@@ -135,6 +135,10 @@ with ObservabilitySdk.start() as sdk:
 
 `A2AStreamCancellation` 注册在批处理器之前。在官方流订阅的 cancel 调用外使用 `with A2AStreamCancellation.make_current("task-t"):`，服务端 `SendStreamingMessage-end` Span 会写入 `gen_ai.agent.a2a.operation.name=SendStreamingMessage`、`a2a.stream.cancelled=True` 以及可选的扩展名。
 
+## A2A-T 扩展与低层示例
+
+[`examples/extensions.py`](examples/extensions.py) 导出全部四类 A2A-T 扩展的 Span、结构化 `message` 日志与 Metric，并提交四个故意非法的样本；这些样本只会产生诊断，不会被导出。[`examples/low_level_a2a.py`](examples/low_level_a2a.py) 演示为官方 A2A Span 补充属性、借用该 Span、为已取消的服务端流结束 Span 添加标记，以及输出带日志和 Metric 的 SDK 自有客户端 Span。两个示例都以有限超时刷新数据。
+
 ## 可选 A2A 适配包
 
 仓库内的可选包 `openan-observability-sdk-a2a` 支持两种观测路径。对官方内置 `a2a-sdk` 客户端与请求处理器，它基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。对不经过该插件的自定义 `ClientTransport` 与 `RequestHandler`，`observe_a2a_transport` 与 `observe_a2a_request_handler` 返回持有主 Span 并输出相同 OpenAN 遥测的包装器。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装；插件路径在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册，自定义实现则用工厂函数包装。完整配置、Scope 行为、属性映射、包装器语义与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。 适配包源码与测试位于仓库的 `a2a/` 目录。
@@ -203,6 +207,8 @@ with ObservabilitySdk.start() as sdk:
 
 框架接入示例：[`examples/dictconfig_logging.py`](examples/dictconfig_logging.py) 通过 `logging.config.dictConfig` 配置 handler，[`examples/uvicorn_logging.py`](examples/uvicorn_logging.py) 在启动服务器前配置 uvicorn 与应用 logger，并以 `log_config=None` 保留该配置（需要可选安装的 `uvicorn` 包）。两者都会在 flush SDK 前摘除并关闭 OpenAN handler。
 
+运行依赖可选包的示例前请先安装它们：`uvicorn_logging.py` 需要 `python -m pip install uvicorn`。`low_level_a2a.py` 只使用核心 SDK，无需额外依赖。
+
 - `event_name` 必填。`general=False`（默认）通过 `observe.log(event_name, ...)` 导出结构化 Log，属性必须满足该事件随包发布的定义（例如 `message` 需要 `extension.name` 与 `task.type`，消息属性会以 `gen_ai.agent.a2at.*` 名称导出）。`general=True` 通过 `observe.log_record(...)` 导出通用 Log，携带 `event_name`、以记录创建时间作为时间戳，并以 `exc_info[1]` 作为异常（因此只导出 `exception.type`/`exception.message`，不导出堆栈）。
 - `marker=None` 时导出到达 handler 的每条记录，此时挂载 handler 本身即 opt-in。设置 marker 字符串后，仅当 `extra={"openan_marker": ...}`（`OPENAN_MARKER_ATTRIBUTE`）等于该 marker，或其值为包含该 marker 的 list/tuple/set/frozenset 时才导出。marker 本身不会进入 Log 属性。
 - LogRecord 的自定义字段（`record.__dict__` 中非标准字段，包括 `task.object` 这类带点名称）作为属性；静态 `attributes` 先合并，记录字段覆盖同名键。标准字段（`msg`、`args`、`levelname`、`name`、`pathname`、`lineno`、`exc_info`、`exc_text`、`stack_info`、`created`、`message`、`asctime` 以及其他标准 `LogRecord` 属性）和 `openan_marker` 永不导出。
@@ -214,6 +220,8 @@ with ObservabilitySdk.start() as sdk:
 ## OTLP 配置
 
 `SdkConfig` 中显式设置的值优先于 OpenTelemetry 环境变量。
+
+非法设置会在 `start()` 时抛出 `ValueError`，消息格式为 `Invalid <设置项> (<来源>): <原因>`，其中 `<来源>` 是提供该值的 `SdkConfig` 选项或环境变量；消息永远不会包含 Header 值、endpoint 路径或证书内容。详见[配置错误](doc/zh/配置指南.md#配置错误)。
 
 | `SdkConfig` 字段 | 环境变量 | 默认值 |
 |---|---|---|
@@ -238,7 +246,9 @@ OpenTelemetry Python 批处理器会忽略 `export_timeout_millis`，因此 SDK 
 
 运行中调用 `sdk.set_enabled(False)` 可暂停 SDK 新建记录；`close()` 不会清除启用开关。`sdk.update_exporters(config)` 解析并构建替换 Exporter，用当前 Provider 的 `force_flush()` 排空，然后在保留 Provider 和 Instrument 的情况下替换 Exporter；只允许修改 endpoint、protocol、headers、export timeout 和 TLS。服务名、Metric 间隔、直方图聚合、payload/脱敏策略以及 Span/Log 批处理参数在 Provider 创建后固定；`enabled` 既不比较也不应用。更新不调用 `sdk.flush()`，不会因历史导出失败而拒绝，也不会推进 flush 的失败上报基线。被拒绝、失败、已关闭或正在重配置时返回 `False` 而不抛异常；Provider `force_flush()` 失败会拒绝更新并 shutdown 替换 Exporter；旧 Exporter shutdown 失败时返回 `False`，但不回滚已安装的替换。
 
-运行诊断：`sdk.runtime_status()`（`enabled`、`closed`、`reconfiguring`）、`sdk.signal_definition_versions()`、`sdk.diagnostic_summary()`（包含 `sdkVersion` 与 Provider 固定来源字段）以及 `sdk.export_failure_counts()`（`trace`、`metric`、`log` 累计值，永不因 flush/update 清零）。`SdkConfig.diagnostic_summary(environ=None)` 返回非敏感设置及其 `builder`/`environment`/`default` 来源；不包含 Header、路径或 TLS 材料。`flush(timeout)` 在 Provider flush 失败、硬截止时间到期，或自上次 flush 后出现新导出失败时返回 `False`；超时的 Provider flush 可能在后台继续，`force_flush()` 为别名。低层 Provider 可通过 `sdk.get_tracer_provider()`、`get_meter_provider()`、`get_logger_provider()`、同名属性以及不可变的 `sdk.providers` 映射访问；由 SDK 创建的 `observe` 也提供相同 getter。Java 通过一个 `openTelemetry()` 对象暴露低层访问；Python 则提供这三个 Provider getter/属性以及 `providers` 映射。
+每次被拒绝或失败的更新都会在 `openan_observability_sdk` Logger 上输出 `Observation exporter update failed reason=<REASON>`。`REASON` 为 `SDK_CLOSED`、`UPDATE_IN_PROGRESS`、`INVALID_CONFIG`（后接配置错误）、`PROVIDER_SETTINGS_CHANGED`（后接 `changed=<选项>`）、`EXPORTER_INIT_FAILED`（后接异常信息）、`FLUSH_FAILED` 或 `EXPORTER_SHUTDOWN_FAILED`。被拒绝的信号与属性更新会在 reason 之后记录信号的 `name=` 和出问题的 `attribute=` 键；属性值永远不会写入日志。
+
+运行诊断：`sdk.runtime_status()`（`enabled`、`closed`、`reconfiguring`）、`sdk.signal_definition_versions()`、`sdk.diagnostic_summary()`（包含 `sdkVersion` 与 Provider 固定来源字段）以及 `sdk.export_failure_counts()`（`trace`、`metric`、`log` 累计值，永不因 flush/update 清零）。`SdkConfig` 实例上的 `config.diagnostic_summary(environ=None)` 返回非敏感设置及其 `builder`/`environment`/`default` 来源；不包含 Header、路径或 TLS 材料。`flush(timeout)` 在 Provider flush 失败、硬截止时间到期，或自上次 flush 后出现新导出失败时返回 `False`；超时的 Provider flush 可能在后台继续，`force_flush()` 为别名。Collector 不可达时，`flush()` 会等到截止时间，`close()` 还会再等待 Provider 的 shutdown flush，因此先后调用两者的脚本可能需要数十秒才会退出。低层 Provider 可通过 `sdk.get_tracer_provider()`、`get_meter_provider()`、`get_logger_provider()`、同名属性以及不可变的 `sdk.providers` 映射访问；由 SDK 创建的 `observe` 也提供相同 getter。Java 通过一个 `openTelemetry()` 对象暴露低层访问；Python 则提供这三个 Provider getter/属性以及 `providers` 映射。
 
 ## 开发
 
@@ -248,7 +258,7 @@ OpenTelemetry Python 批处理器会忽略 `export_timeout_millis`，因此 SDK 
 python -m pip install -e .
 ```
 
-运行自包含的核心测试和 Lint 检查（不依赖 Collector 或外部网络）：
+运行自包含的核心测试和 Lint 检查（不依赖 Collector 或外部网络；若缺少 ruff 可执行文件，先执行 `python -m pip install ruff`）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v

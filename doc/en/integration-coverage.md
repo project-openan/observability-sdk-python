@@ -1,5 +1,7 @@
 # Integration Coverage
 
+[简体中文](../zh/集成覆盖.md) · [Integration smoke](integration-smoke.md) · [Development guide](development-guide.md)
+
 This page describes what the automated Python tests validate for the core SDK
 and the optional in-repository A2A adapter, and what they do not validate. It
 is not a claim of end-to-end delivery to a real OpenTelemetry Collector,

@@ -52,6 +52,7 @@ from openan_observability_sdk._validation import (
     MISSING_REQUIRED_ATTRIBUTE,
     UNKNOWN_SIGNAL,
     ValidationFailure,
+    detail,
     reason_of,
 )
 from openan_observability_sdk.definitions import (
@@ -172,7 +173,9 @@ class Observability:
             span.set_attributes(converted)
             return True
         except Exception as error:
-            _DIAGNOSTICS.warning("A2A span attributes rejected reason=%s", reason_of(error))
+            _DIAGNOSTICS.warning(
+                "Observation A2A span attributes rejected reason=%s%s", reason_of(error), detail(error, name)
+            )
             return False
 
     def borrow_a2a_span(
@@ -195,7 +198,9 @@ class Observability:
             extension = select_extension(attributes, self._catalog.spans, self._catalog)
             definition = span_definition(name, extension, self._catalog)
         except Exception as error:
-            _DIAGNOSTICS.warning("A2A span handle rejected reason=%s", reason_of(error))
+            _DIAGNOSTICS.warning(
+                "Observation A2A span handle rejected reason=%s%s", reason_of(error), detail(error, name)
+            )
             return None
         context = set_span_in_context(span, get_current())
         return ObservationSpan(
@@ -227,7 +232,6 @@ class Observability:
         try:
             if not isinstance(name, str) or not name:
                 raise ValidationFailure(UNKNOWN_SIGNAL)
-            span_kind = _span_kind(kind)
             if attributes is None:
                 attrs: Mapping[str, Any] = {}
             elif isinstance(attributes, Mapping):
@@ -238,6 +242,7 @@ class Observability:
                 raise ValidationFailure(INVALID_ARGUMENT)
             a2a = self._catalog.a2a
             if name in a2a.trace_names:
+                span_kind = _span_kind(kind)
                 client_only = name in a2a.client_only_traces
                 server_only = name in a2a.server_only_traces
                 if (
@@ -253,11 +258,12 @@ class Observability:
                 extension = select_extension(attrs, self._catalog.spans, self._catalog)
                 definition = span_definition(name, extension, self._catalog)
             else:
-                if span_kind != OtelSpanKind.INTERNAL:
-                    raise ValidationFailure(INVALID_KIND)
                 definition = self._catalog.named_trace(name)
                 if definition is None:
                     raise ValidationFailure(UNKNOWN_SIGNAL)
+                span_kind = _span_kind(kind)
+                if span_kind != OtelSpanKind.INTERNAL:
+                    raise ValidationFailure(INVALID_KIND)
             converted = validate_attributes(
                 attrs,
                 "S",
@@ -279,7 +285,7 @@ class Observability:
                 owned=True,
             )
         except Exception as error:
-            self._reject("trace", error)
+            self._reject("trace", error, name)
             return self._noop()
 
     def metric(
@@ -326,7 +332,7 @@ class Observability:
             if definition.a2a:
                 operation_key = attribute_name("operation.name", self._catalog)
                 if operation_key not in converted:
-                    raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE)
+                    raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE, "operation.name")
                 converted["gen_ai.system"] = "a2a"
             else:
                 for required in definition.required:
@@ -334,14 +340,14 @@ class Observability:
                     if required_value is None or (
                         isinstance(required_value, str) and not required_value.strip()
                     ):
-                        raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE)
+                        raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE, required)
             metric_context = span.context if span is not None else get_current()
             if definition.histogram:
                 self._histograms[definition.name].record(number, attributes=converted, context=metric_context)
             else:
                 self._counters[definition.name].add(int(value), attributes=converted, context=metric_context)
         except Exception as error:
-            self._reject("metric", error)
+            self._reject("metric", error, metric_id)
 
     def log(
         self,
@@ -409,7 +415,7 @@ class Observability:
                 context=log_context,
             )
         except Exception as error:
-            self._reject("log", error)
+            self._reject("log", error, name)
 
     def log_record(
         self,
@@ -461,8 +467,10 @@ class Observability:
         except Exception as error:
             self._reject("general_log", error)
 
-    def _reject(self, signal: str, error: BaseException) -> None:
-        _DIAGNOSTICS.warning("Observation %s rejected reason=%s", signal, reason_of(error))
+    def _reject(self, signal: str, error: BaseException, name: object = None) -> None:
+        _DIAGNOSTICS.warning(
+            "Observation %s rejected reason=%s%s", signal, reason_of(error), detail(error, name)
+        )
 
     def _noop(self) -> ObservationSpan:
         return ObservationSpan(None, Context(), None, self._catalog)

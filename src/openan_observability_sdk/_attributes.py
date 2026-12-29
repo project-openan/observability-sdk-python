@@ -134,10 +134,10 @@ def select_extension(
     if not found:
         return None
     if not isinstance(extension_value, str):
-        raise ValidationFailure(INVALID_VALUE)
+        raise ValidationFailure(INVALID_VALUE, "extension.name")
     definition = definitions.get(extension_value.lower())
     if definition is None:
-        raise ValidationFailure(INVALID_EXTENSION)
+        raise ValidationFailure(INVALID_EXTENSION, "extension.name")
     return definition
 
 
@@ -169,16 +169,19 @@ def validate_attributes(
         key = _attribute_key(raw_key, catalog)
         attribute = catalog.attributes.get(key)
         if attribute is None:
-            raise ValidationFailure(INVALID_ATTRIBUTE)
+            raise ValidationFailure(INVALID_ATTRIBUTE, key)
         if raw_key != key and raw_key != attribute.name:
-            raise ValidationFailure(INVALID_ATTRIBUTE)
+            raise ValidationFailure(INVALID_ATTRIBUTE, key)
         if key in seen:
-            raise ValidationFailure(INVALID_ATTRIBUTE)
+            raise ValidationFailure(INVALID_ATTRIBUTE, key)
         if signal not in attribute.signals:
-            raise ValidationFailure(INVALID_ATTRIBUTE)
+            raise ValidationFailure(INVALID_ATTRIBUTE, key)
         if allowed is not None and key not in allowed:
-            raise ValidationFailure(INVALID_ATTRIBUTE)
-        converted_value = _convert_value(key, value, attribute, redact)
+            raise ValidationFailure(INVALID_ATTRIBUTE, key)
+        try:
+            converted_value = _convert_value(key, value, attribute, redact)
+        except ValidationFailure as error:
+            raise ValidationFailure(error.reason, key) from error
         seen.add(key)
         short_values[key] = converted_value
         converted[attribute.name] = converted_value
@@ -187,13 +190,13 @@ def validate_attributes(
         if require_fields:
             for key in definition.required:
                 if key not in seen:
-                    raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE)
+                    raise ValidationFailure(MISSING_REQUIRED_ATTRIBUTE, key)
         extension = short_values.get("extension.name")
         task_type = short_values.get("task.type")
         if extension is not None and extension != definition.extension:
-            raise ValidationFailure(INVALID_VALUE)
+            raise ValidationFailure(INVALID_VALUE, "extension.name")
         if task_type is not None and not task_type.strip():
-            raise ValidationFailure(INVALID_VALUE)
+            raise ValidationFailure(INVALID_VALUE, "task.type")
     return converted
 
 

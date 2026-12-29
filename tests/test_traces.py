@@ -305,8 +305,25 @@ class TraceSignalTest(unittest.TestCase):
             self.assertIn("reason=UNKNOWN_SIGNAL", text)
             self.assertIn("reason=INVALID_ATTRIBUTE", text)
             self.assertIn("reason=INVALID_TYPE", text)
-            self.assertNotIn("secret", text)
-            self.assertNotIn("private", text)
+            # Identifiers name the rejected call; caller-provided values never appear.
+            self.assertIn('Observation trace rejected reason=UNKNOWN_SIGNAL name="secret-unknown-signal"', text)
+            self.assertIn(
+                'Observation trace rejected reason=INVALID_ATTRIBUTE name="SendMessage" '
+                'attribute="secret-unknown-key"',
+                text,
+            )
+            self.assertIn(
+                'Observation span attributes rejected reason=INVALID_ATTRIBUTE attribute="secret-unknown-key"',
+                text,
+            )
+            self.assertIn(
+                'Observation metric rejected reason=INVALID_TYPE name="task.count" attribute="task.type"',
+                text,
+            )
+            self.assertIn("Observation general_log rejected reason=INVALID_TYPE", text)
+            self.assertNotIn("private-value", text)
+            self.assertNotIn("private-body", text)
+            self.assertNotIn("task.type=12", text)
 
     def test_rejected_handle_preserves_current_context(self):
         with MemoryTelemetry() as telemetry:
@@ -330,6 +347,20 @@ class TraceSignalTest(unittest.TestCase):
             self.assertEqual(parent.span_context.span_id, spans[0].parent.span_id)
             self.assertEqual(parent.span_context.span_id, spans[1].parent.span_id)
             self.assertEqual(parent.span_context.span_id, log.span_id)
+
+    def test_unknown_signal_name_is_reported_before_kind(self):
+        # A mistyped A2A name falls into the catalog lookup path; the kind must
+        # not be rejected first, because the name is the actual problem.
+        with MemoryTelemetry() as telemetry:
+            observe = telemetry.observe
+            with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+                observe.trace("SendMessag", SignalKind.CLIENT, TASK).end()
+                observe.trace("SendMessag", SignalKind.INTERNAL, {}).end()
+            self.assertEqual(2, len(captured.output))
+            for line in captured.output:
+                self.assertIn('reason=UNKNOWN_SIGNAL name="SendMessag"', line)
+                self.assertNotIn("INVALID_KIND", line)
+            self.assertEqual([], telemetry.spans())
 
     def test_span_error_and_context_manager_semantics(self):
         with MemoryTelemetry(redact=True) as telemetry:

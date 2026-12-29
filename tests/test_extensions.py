@@ -231,6 +231,68 @@ class TraceExtensionTest(unittest.TestCase):
             self.assertEqual("task-t", finished[1].attributes["gen_ai.agent.a2at.extension.name"])
             self.assertIsNotNone(borrowed.span_context)
 
+    def test_rejection_diagnostics_name_the_signal_and_attribute_only(self):
+        with MemoryTelemetry() as telemetry:
+            observe = telemetry.observe
+            official = telemetry.tracer_provider.get_tracer("official-a2a")
+            external = official.start_span("SendMessage")
+            with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+                observe.trace("SendMessage", SignalKind.CLIENT, {"extension.name": "private-extension"}).end()
+                observe.trace("SendMessage", SignalKind.CLIENT, {"extension.name": "task-t"}).end()
+                observe.trace("SendMessage", SignalKind.CLIENT, {"extension.name": 1}).end()
+                observe.metric("task.count", 1, {"task.type": 12})
+                observe.enrich_a2a_span(external, "SendMessage", {"extension.name": "private-extension"})
+                observe.enrich_a2a_span(external, "SendMessage", {"private-unknown-key": "x"})
+                self.assertIsNone(
+                    observe.borrow_a2a_span(external, "SendMessage", {"extension.name": "private-extension"})
+                )
+            external.end()
+            lines = [line.split("WARNING:", 1)[1] for line in captured.output]
+            self.assertIn(
+                'openan_observability_sdk:Observation trace rejected reason=INVALID_EXTENSION '
+                'name="SendMessage" attribute="extension.name"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation trace rejected reason=MISSING_REQUIRED_ATTRIBUTE '
+                'name="SendMessage" attribute="task.type"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation trace rejected reason=INVALID_VALUE '
+                'name="SendMessage" attribute="extension.name"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation metric rejected reason=INVALID_TYPE '
+                'name="task.count" attribute="task.type"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation A2A span attributes rejected reason=INVALID_EXTENSION '
+                'name="SendMessage" attribute="extension.name"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation A2A span attributes rejected reason=INVALID_ATTRIBUTE '
+                'name="SendMessage" attribute="private-unknown-key"',
+                lines,
+            )
+            self.assertIn(
+                'openan_observability_sdk:Observation A2A span handle rejected reason=INVALID_EXTENSION '
+                'name="SendMessage" attribute="extension.name"',
+                lines,
+            )
+            text = "\n".join(lines)
+            self.assertNotIn("private-extension", text)
+            self.assertNotIn("private-type-value", text)
+            # The signal name is an identifier too: control characters are masked and long names are cut.
+            with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+                observe.trace("bad\nname", SignalKind.INTERNAL, {}).end()
+            self.assertIn(
+                'Observation trace rejected reason=UNKNOWN_SIGNAL name="bad?name"', captured.output[0]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

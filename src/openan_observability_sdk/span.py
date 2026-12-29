@@ -26,7 +26,7 @@ from opentelemetry.context import Context, attach, detach, get_current
 from opentelemetry.trace import Span, SpanContext, Status, StatusCode
 
 from openan_observability_sdk._attributes import clean, remove_a2a_payloads, validate_attributes
-from openan_observability_sdk._validation import reason_of
+from openan_observability_sdk._validation import detail, reason_of
 from openan_observability_sdk.definitions import SignalCatalog, SignalDefinition
 
 _DIAGNOSTICS = logging.getLogger("openan_observability_sdk")
@@ -89,7 +89,9 @@ class ObservationSpan:
             converted = remove_a2a_payloads(converted, self._capture_a2a_payloads)
             self._span.set_attributes(converted)
         except Exception as error:
-            _DIAGNOSTICS.warning("Observation span attributes rejected reason=%s", reason_of(error))
+            _DIAGNOSTICS.warning(
+                "Observation span attributes rejected reason=%s%s", reason_of(error), detail(error)
+            )
 
     def ok(self) -> None:
         if self._span is not None:

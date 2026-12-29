@@ -277,46 +277,92 @@ class SdkRuntimeTest(unittest.TestCase):
     def test_update_exporters_rejections(self):
         sdk, exporters = start_with_fakes()
         try:
-            self.assertFalse(sdk.update_exporters(None))
-            self.assertFalse(sdk.update_exporters(base_config(endpoint="ftp://localhost:4317")))
+            def messages(captured):
+                return [line.split(":", 2)[2] for line in captured.output]
+
+            with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+                self.assertFalse(sdk.update_exporters(None))
+                self.assertFalse(sdk.update_exporters("http://localhost:4317"))
+                self.assertFalse(sdk.update_exporters(base_config(endpoint="ftp://localhost:4317")))
+            self.assertEqual(
+                [
+                    'Observation exporter update failed reason=INVALID_CONFIG '
+                    'the update must be an "SdkConfig"',
+                    'Observation exporter update failed reason=INVALID_CONFIG '
+                    'the update must be an "SdkConfig"',
+                    "Observation exporter update failed reason=INVALID_CONFIG ValueError: "
+                    'Invalid OTLP endpoint (option "endpoint"): it must be an absolute '
+                    "http:// or https:// URL",
+                ],
+                messages(captured),
+            )
             self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
             variations = [
-                {"service_name": "other"},
-                {"metric_interval": 7200.0},
-                {"histogram_aggregation": "base2_exponential_bucket_histogram"},
-                {"capture_a2a_payloads": False},
-                {"redact_sensitive_data": True},
-                {"span_batch": BatchConfig(schedule_delay=2.0)},
-                {"log_batch": BatchConfig(schedule_delay=2.0)},
+                ({"service_name": "other"}, "service_name"),
+                ({"metric_interval": 7200.0}, "metric_interval"),
+                ({"histogram_aggregation": "base2_exponential_bucket_histogram"}, "histogram_aggregation"),
+                ({"capture_a2a_payloads": False}, "capture_a2a_payloads"),
+                ({"redact_sensitive_data": True}, "redact_sensitive_data"),
+                ({"span_batch": BatchConfig(schedule_delay=2.0)}, "span_batch.schedule_delay"),
+                ({"log_batch": BatchConfig(schedule_delay=2.0)}, "log_batch.schedule_delay"),
             ]
-            for override in variations:
+            for override, option in variations:
                 with self.subTest(override=override):
                     with patch(
                         "openan_observability_sdk.sdk._build_exporters",
                         side_effect=AssertionError("replacement must not be built"),
-                    ):
+                    ), self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
                         self.assertFalse(sdk.update_exporters(base_config(**override)))
+                    self.assertEqual(
+                        [
+                            "Observation exporter update failed reason=PROVIDER_SETTINGS_CHANGED "
+                            f"changed={option}"
+                        ],
+                        messages(captured),
+                    )
             self.assertEqual(0, exporters[0].shutdowns)
             self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
 
-            with patch("openan_observability_sdk.sdk._build_exporters",
-                       side_effect=RuntimeError("synthetic build failure")):
+            with (
+                patch(
+                    "openan_observability_sdk.sdk._build_exporters",
+                    side_effect=RuntimeError("synthetic build failure"),
+                ),
+                self.assertLogs("openan_observability_sdk", level="WARNING") as captured,
+            ):
                 self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4417")))
+            self.assertEqual(
+                [
+                    "Observation exporter update failed reason=EXPORTER_INIT_FAILED "
+                    "RuntimeError: synthetic build failure"
+                ],
+                messages(captured),
+            )
             self.assertFalse(sdk.runtime_status()["reconfiguring"])
             self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
             self.assertEqual(0, exporters[0].shutdowns)
 
             replacement = make_exporters()
-            with patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement):
-                with patch.object(sdk._tracer_provider, "force_flush", return_value=False):
-                    self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4417")))
+            with (
+                patch("openan_observability_sdk.sdk._build_exporters", return_value=replacement),
+                patch.object(sdk._tracer_provider, "force_flush", return_value=False),
+                self.assertLogs("openan_observability_sdk", level="WARNING") as captured,
+            ):
+                self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4417")))
+            self.assertEqual(
+                ["Observation exporter update failed reason=FLUSH_FAILED"], messages(captured)
+            )
             self.assertEqual(1, replacement[0].shutdowns)
             self.assertEqual("http://localhost:4317", sdk.diagnostic_summary()["endpointOrigin"])
             self.assertEqual(0, exporters[0].shutdowns)
             self.assertFalse(sdk.runtime_status()["reconfiguring"])
         finally:
             sdk.close()
-        self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4418")))
+        with self.assertLogs("openan_observability_sdk", level="WARNING") as captured:
+            self.assertFalse(sdk.update_exporters(base_config(endpoint="http://localhost:4418")))
+        self.assertEqual(
+            ["Observation exporter update failed reason=SDK_CLOSED"], messages(captured)
+        )
 
     def test_update_exporters_success_ignores_enabled_and_shuts_old(self):
         sdk, exporters = start_with_fakes()

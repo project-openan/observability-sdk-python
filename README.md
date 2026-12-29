@@ -137,6 +137,10 @@ When the official A2A implementation owns the span, enrich it with `observe.enri
 
 `A2AStreamCancellation` is registered before the batch span processor. Use `with A2AStreamCancellation.make_current("task-t"):` around the official stream subscription's cancel call; server `SendStreamingMessage-end` spans then receive `gen_ai.agent.a2a.operation.name=SendStreamingMessage`, `a2a.stream.cancelled=True`, and the optional extension name.
 
+## A2A-T extensions and low-level example
+
+[`examples/extensions.py`](examples/extensions.py) exports spans, structured `message` logs, and metrics for all four A2A-T extensions, then submits four intentionally invalid samples that are rejected with diagnostics. [`examples/low_level_a2a.py`](examples/low_level_a2a.py) shows enriching and borrowing an official A2A span, annotating a cancelled server stream end span, and emitting an SDK-owned client span with a log and metrics. Both examples flush with a bounded timeout.
+
 ## Optional A2A adapter
 
 The optional in-repository package `openan-observability-sdk-a2a` supports two observation paths. For the built-in `a2a-sdk` client and request handler, it builds on the official experimental `a2a.plugins.otel.OpenTelemetryPlugin` instead of replacing it: it adds validated OpenAN A2A attributes to the official main span, `-event`/`-end` child spans for streaming calls, and client-only duration metrics. For custom `ClientTransport` and `RequestHandler` implementations that bypass the plugin, `observe_a2a_transport` and `observe_a2a_request_handler` return wrappers that own the main span and emit the same OpenAN telemetry. The core SDK does not depend on A2A. The adapter requires `a2a-sdk[telemetry]>=1.4.1,<1.5` and core `openan-observability-sdk>=1.0.0,<2`, and is not separately published on PyPI yet. With core 1.0.0 installed, install it from the repository with `pip install -e a2a`; register `plugins.set_global(create_a2a_plugin(sdk))` before creating clients or `DefaultRequestHandlerV2` for the plugin path, or wrap custom implementations with the factory functions. See the [A2A integration guide](doc/en/a2a-integration.md) for the full setup, scope behavior, attribute mapping, wrapper semantics, and limitations. The adapter sources and tests live under `a2a/` in this repository.
@@ -205,6 +209,8 @@ Runnable example: [`examples/logging_handler.py`](examples/logging_handler.py) s
 
 Framework recipes: [`examples/dictconfig_logging.py`](examples/dictconfig_logging.py) configures handlers through `logging.config.dictConfig`, and [`examples/uvicorn_logging.py`](examples/uvicorn_logging.py) configures uvicorn and an application logger before starting the server with `log_config=None` (it requires the optional `uvicorn` package). Both detach and close the OpenAN handlers before flushing the SDK.
 
+Install the optional packages before running the examples that need them: `python -m pip install uvicorn` for `uvicorn_logging.py`. `low_level_a2a.py` uses only the core SDK.
+
 - `event_name` is required. `general=False` (the default) emits a structured log through `observe.log(event_name, ...)`; its attributes must satisfy the bundled definition for that event (for example, `message` requires `extension.name` and `task.type`, and message attributes are exported under `gen_ai.agent.a2at.*`). `general=True` emits a general log through `observe.log_record(...)` with `event_name`, the record creation time as the timestamp, and `exc_info[1]` as the exception (so only `exception.type`/`exception.message` are exported, never a traceback).
 - `marker=None` exports every record that reaches the handler; attaching the handler is then the opt-in. With a marker string, a record is exported only when `extra={"openan_marker": ...}` (`OPENAN_MARKER_ATTRIBUTE`) equals the marker or is a list/tuple/set/frozenset containing it. The marker never becomes a log attribute.
 - LogRecord extras are the non-standard fields of `record.__dict__` (including dotted names such as `task.object`); the static `attributes` mapping is applied first and record extras override matching keys. Standard fields (`msg`, `args`, `levelname`, `name`, `pathname`, `lineno`, `exc_info`, `exc_text`, `stack_info`, `created`, `message`, `asctime`, and the other standard `LogRecord` attributes) and `openan_marker` are never exported.
@@ -216,6 +222,8 @@ Framework recipes: [`examples/dictconfig_logging.py`](examples/dictconfig_loggin
 ## OTLP configuration
 
 Explicit `SdkConfig` values take precedence over OpenTelemetry environment variables.
+
+Invalid settings raise `ValueError` at `start()` with the message `Invalid <setting> (<source>): <reason>`, where `<source>` is the `SdkConfig` option or the environment variable that supplied the value; header values, endpoint paths, and certificate contents are never echoed. See [configuration errors](doc/en/configuration.md#configuration-errors).
 
 | `SdkConfig` field | Environment variable | Default |
 |---|---|---|
@@ -240,7 +248,9 @@ OpenTelemetry Python batch processors ignore `export_timeout_millis`, so the SDK
 
 Use `sdk.set_enabled(False)` to stop new SDK records at runtime; `close()` does not clear the enabled switch. `sdk.update_exporters(config)` resolves and builds replacement exporters, drains the current providers with their `force_flush()` method, and then swaps the exporters while keeping providers and instruments. It accepts only endpoint, protocol, headers, export timeout, and TLS changes; service name, metric interval, histogram aggregation, capture/redaction policy, and span/log batch settings are fixed for a running provider. `enabled` is neither compared nor applied. The update does not call `sdk.flush()`, is not rejected by historical export failures, and does not advance the flush failure-reporting baseline. It returns `False` (without raising) for rejected, failed, closed, or reconfiguring updates; a provider `force_flush()` failure rejects the update and shuts down the replacement. An old exporter shutdown failure returns `False` without rolling back the installed replacement.
 
-Runtime diagnostics: `sdk.runtime_status()` (`enabled`, `closed`, `reconfiguring`), `sdk.signal_definition_versions()`, `sdk.diagnostic_summary()` (adds `sdkVersion` and provider-fixed source fields), and `sdk.export_failure_counts()` (`trace`, `metric`, `log`, cumulative and never reset by flush or updates). `SdkConfig.diagnostic_summary(environ=None)` exposes non-secret settings and their `builder`/`environment`/`default` sources; headers, paths, and TLS material are omitted. `flush(timeout)` returns `False` on a provider flush failure, hard-deadline expiry, or new exporter failures since the previous flush; a timed-out provider flush may continue in the background, and `force_flush()` is an alias. Low-level providers are available through `sdk.get_tracer_provider()`, `get_meter_provider()`, `get_logger_provider()`, the matching properties, and the immutable `sdk.providers` mapping; `observe` exposes the same getters when created by the SDK. Java exposes one `openTelemetry()` object; Python exposes these three provider getters/properties and the `providers` mapping instead.
+Every rejected or failed update logs `Observation exporter update failed reason=<REASON>` on the `openan_observability_sdk` logger. The reason is `SDK_CLOSED`, `UPDATE_IN_PROGRESS`, `INVALID_CONFIG` (followed by the configuration error), `PROVIDER_SETTINGS_CHANGED` (followed by `changed=<options>`), `EXPORTER_INIT_FAILED` (followed by the error), `FLUSH_FAILED`, or `EXPORTER_SHUTDOWN_FAILED`. Rejected signals and attribute updates log the signal `name=` and the offending `attribute=` key together with the reason code; attribute values are never logged.
+
+Runtime diagnostics: `sdk.runtime_status()` (`enabled`, `closed`, `reconfiguring`), `sdk.signal_definition_versions()`, `sdk.diagnostic_summary()` (adds `sdkVersion` and provider-fixed source fields), and `sdk.export_failure_counts()` (`trace`, `metric`, `log`, cumulative and never reset by flush or updates). `config.diagnostic_summary(environ=None)` on an `SdkConfig` instance exposes non-secret settings and their `builder`/`environment`/`default` sources; headers, paths, and TLS material are omitted. `flush(timeout)` returns `False` on a provider flush failure, hard-deadline expiry, or new exporter failures since the previous flush; a timed-out provider flush may continue in the background, and `force_flush()` is an alias. When the Collector is unreachable, `flush()` waits until its deadline and `close()` waits again for the provider shutdown flush, so a script that calls both can take tens of seconds to exit. Low-level providers are available through `sdk.get_tracer_provider()`, `get_meter_provider()`, `get_logger_provider()`, the matching properties, and the immutable `sdk.providers` mapping; `observe` exposes the same getters when created by the SDK. Java exposes one `openTelemetry()` object; Python exposes these three provider getters/properties and the `providers` mapping instead.
 
 ## Development
 
@@ -250,7 +260,7 @@ Install the package in editable mode:
 python -m pip install -e .
 ```
 
-Run the self-contained core test suite and lint check (no Collector or external network access is required):
+Run the self-contained core test suite and lint check (no Collector or external network access is required; install `ruff` with `python -m pip install ruff` if the executable is missing):
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
