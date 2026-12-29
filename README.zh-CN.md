@@ -135,6 +135,10 @@ with ObservabilitySdk.start() as sdk:
 
 `A2AStreamCancellation` 注册在批处理器之前。在官方流订阅的 cancel 调用外使用 `with A2AStreamCancellation.make_current("task-t"):`，服务端 `SendStreamingMessage-end` Span 会写入 `gen_ai.agent.a2a.operation.name=SendStreamingMessage`、`a2a.stream.cancelled=True` 以及可选的扩展名。
 
+## A2A-T 扩展与低层示例
+
+[`examples/extensions.py`](examples/extensions.py) 导出全部四类 A2A-T 扩展的 Span、结构化 `message` 日志与 Metric，并提交四个故意非法的样本；这些样本只会产生诊断，不会被导出。[`examples/low_level_a2a.py`](examples/low_level_a2a.py) 演示为官方 A2A Span 补充属性、借用该 Span、为已取消的服务端流结束 Span 添加标记，以及输出带日志和 Metric 的 SDK 自有客户端 Span。两个示例都以有限超时刷新数据。
+
 ## 可选 A2A 适配包
 
 仓库内的可选包 `openan-observability-sdk-a2a` 支持两种观测路径。对官方内置 `a2a-sdk` 客户端与请求处理器，它基于官方实验性 `a2a.plugins.otel.OpenTelemetryPlugin` 构建，而不是替代它：在官方主 Span 上补充经校验的 OpenAN A2A 属性，为流式调用创建 `-event`/`-end` 子 Span，并记录仅客户端的耗时指标。对不经过该插件的自定义 `ClientTransport` 与 `RequestHandler`，`observe_a2a_transport` 与 `observe_a2a_request_handler` 返回持有主 Span 并输出相同 OpenAN 遥测的包装器。核心 SDK 不依赖 A2A。适配包要求 `a2a-sdk[telemetry]>=1.4.1,<1.5` 与核心 `openan-observability-sdk>=1.0.0,<2`，目前尚未单独发布到 PyPI。核心 1.0.0 已安装时，可在仓库内执行 `pip install -e a2a` 安装；插件路径在创建客户端或 `DefaultRequestHandlerV2` 之前调用 `plugins.set_global(create_a2a_plugin(sdk))` 注册，自定义实现则用工厂函数包装。完整配置、Scope 行为、属性映射、包装器语义与限制见 [A2A 集成指南](doc/zh/A2A集成指南.md)。 适配包源码与测试位于仓库的 `a2a/` 目录。
